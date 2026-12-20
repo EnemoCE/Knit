@@ -104,18 +104,18 @@ class NumericWithoutAnswer(unittest.TestCase):
         self.assertEqual(baseline["status"], "insufficient_evidence")
         self.assertEqual(baseline["citations"], [])
         self.assertEqual(baseline["answer"], "Недостаточно данных.")
-        # limit=1 keeps only the top line, which has no number -> refused
-        tight = answer(self.mem, "сколько перепонок ужа", mode="system",
-                       limit=1)
-        self.assertEqual(tight["status"], "insufficient_evidence")
-        self.assertEqual(tight["citations"], [])
-        self.assertEqual(tight["answer"], "Недостаточно данных.")
-        # limit=2 lets the numeric line into the top-k -> found
-        loose = answer(self.mem, "сколько перепонок ужа", mode="system",
-                       limit=2)
-        self.assertEqual(loose["status"], "found")
-        self.assertEqual([hit["quote"] for hit in loose["citations"]],
-                         ["перепонок много", "у отки перепонок 3 штук"])
+        # Neither k may treat a quantity for another species as evidence.
+        for limit in (1, 2):
+            wrong = answer(self.mem, "сколько перепонок ужа", mode="system",
+                           limit=limit)
+            self.assertEqual(wrong["status"], "insufficient_evidence")
+            self.assertEqual(wrong["citations"], [])
+            self.assertEqual(wrong["answer"], "Недостаточно данных.")
+            right = answer(self.mem, "сколько перепонок у отки", mode="system",
+                           limit=limit)
+            self.assertEqual(right["status"], "found")
+            self.assertEqual(right["answer"], "у отки перепонок 3 штук")
+            self.assertEqual([x["line"] for x in right["citations"]], [2])
 
 
 if __name__ == "__main__":
