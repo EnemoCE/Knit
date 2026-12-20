@@ -1,0 +1,16 @@
+{
+  "protocol": "knit-pilot-v1",
+  "eol": "LF",
+  "parts": {
+    "dev.jsonl": {
+      "stories": 6,
+      "queries": 19,
+      "sha256": "6924df71701899c1b62eece3467fd0630139bce12c8e17dcfc053f38b4c5ceef"
+    },
+    "check.jsonl": {
+      "stories": 7,
+      "queries": 14,
+      "sha256": "7bb5d0da57d6cbf753dee9cfb554ed99bba558ba60fb8208185cc88b85aba7f7"
+    }
+  }
+}
