@@ -98,6 +98,19 @@ class KnitTest(unittest.TestCase):
             scores[mode]=sum(t['passed'] for t in rows if t['action']=='ask')
         self.assertEqual(scores,{'knit':19,'baseline':17})
 
+    def test_check_data(self):
+        from hashlib import sha256
+        folder=Path(__file__).parent/'eval'
+        spec=json.loads((folder/'freeze.json').read_text(encoding='utf-8'))
+        p=folder/'check.jsonl'
+        raw=p.read_bytes().replace(b'\r\n',b'\n')
+        self.assertEqual(sha256(raw).hexdigest(),spec['parts'][p.name]['sha256'])
+        cases=[json.loads(line) for line in raw.decode().splitlines()]
+        self.assertEqual(sum(s['action']=='ask' for c in cases for s in c['steps']),14)
+        ids={c['id'] for c in cases}
+        visible={json.loads(l)['id'] for l in (folder/'dev.jsonl').read_text(encoding='utf-8').splitlines()}
+        self.assertFalse(ids & visible)
+
 
 if __name__ == '__main__':
     unittest.main()

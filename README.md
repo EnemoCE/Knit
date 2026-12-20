@@ -20,7 +20,7 @@ python -X utf8 evaluate.py
 python -X utf8 -m unittest -v
 ```
 
-`demo.py` показывает ответы по одной тетради в разные даты и после поступления противоречивого источника. `evaluate.py` проверяет 19 запросов у обоих методов, сохраняет результаты трёх повторов и автоматически воспроизводит все трейсы. [Отчёт](results/kt3/report.md) · [Дизайн-док](docs/design_doc.md).
+`demo.py` показывает ответы по одной тетради в разные даты и после поступления противоречивого источника. `evaluate.py` проверяет 33 запроса у обоих методов, сохраняет результаты трёх повторов и автоматически воспроизводит все трейсы. [Отчёт](results/kt4/report.md) · [Дашборд](results/kt4/dashboard.html) · [Дизайн-док](docs/design_doc.md) · [Сценарий защиты](docs/defense.md).
 
 ### Своя тетрадь
 
@@ -57,9 +57,14 @@ python -X utf8 demo.py --model-dir C:/models/qwen2.5-0.5b --out .knit/model-demo
 
 В локальном прогоне использована [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) с ревизией `7ae557604adf67be50417f59c2c2f167def9a775`. [Результаты извлечения](results/kt3/model.json).
 
-### Трейсы
+### Трейсы и проверка ограничений
 
-`python -X utf8 main.py replay results/kt3/traces.jsonl` воспроизводит первый записанный запрос без обращения к модели или БД. Для собственных запросов параметр `--trace` включает сохранение входов и ответов в локальный JSONL.
+```powershell
+python -X utf8 evaluate.py --split check --out .knit/check-run
+python -X utf8 main.py replay results/kt4/traces.jsonl
+```
+
+Параметр `--trace` у основных команд включает сохранение входов и выходов в локальный JSONL. В этом файле могут оказаться пользовательские документы. Для публикации подходят приложенные синтетические трейсы.
 
 ## Licensing
 

@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 from collections import Counter
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 from agent import VERSION, append_trace, replay, run
@@ -101,7 +102,14 @@ def summarize(traces):
                          t['result'].get('history_truncated')) for t in qs)
     runs = {i:sum(t['passed'] for t in qs if t['repeat'] == i) for i in sorted(
         set(t['repeat'] for t in qs))}
+    refused = sum(status.get(s,0) for s in ('unknown','withdrawn','budget','error','partial'))
+    trajectories = {}
+    for t in traces:
+        if t['repeat']==1 and t['action']=='add':
+            trajectories.setdefault(t['case'],[]).append(t['memory']['bytes'])
     return dict(correct=sum(t['passed'] for t in first), n=len(first), splits=sb,
+                refused=refused, clarify=status.get('clarify',0), total_runs=len(qs),
+                growth=trajectories,
                 repeat_correct=runs, p50_ms=pct([t['ms'] for t in qs],50),
                 p95_ms=pct([t['ms'] for t in qs],95), cost_usd=sum(t['cost_usd'] for t in qs),
                 context_p95_bytes=pct(context,95), source_bytes_max=max(
@@ -153,21 +161,81 @@ def md_report(meta, summary, failures):
     return '\n'.join(rows)+'\n'
 
 
+def dashboard(meta, summary):
+    cards = []
+    for name,d in summary.items():
+        ds = [
+            ('Прошли все проверки', f"{d['correct']} / {d['n']}"),
+            ('E2E P50 / P95, мс', f"{d['p50_ms']:.3f} / {d['p95_ms']:.3f}"),
+            ('TTFT P50 / P95, мс', f"{d['p50_ms']:.3f} / {d['p95_ms']:.3f}"),
+            ('P95 контекста, байты', d['context_p95_bytes']),
+            ('API на запрос, USD', f"{d['cost_usd']/d['total_runs']:.2f}"),
+            ('Отказы или неполный ответ', f"{d['refused']/d['total_runs']:.1%}"),
+            ('Запросы на уточнение', f"{d['clarify']/d['total_runs']:.1%}"),
+            ('Попадания в память', '/'.join(map(str,d['memory_hit']))),
+            ('Запросы с лишними фрагментами', '/'.join(map(str,d['irrelevant_context']))),
+            ('Срабатывания усечения', '/'.join(map(str,d['context_truncated']))),
+            ('Пик объёма источников, байты', d['source_bytes_max']),
+            ('Среднее / P95 шагов', f"{d['average_steps']} / {d['p95_steps']}"),
+            ('Ошибки инструментов', f"{d['tool_errors']} / {d['tool_calls']}"),
+            ('Статусы', ', '.join(f'{k} {v}' for k,v in sorted(d['status'].items()))),
+        ]
+        lines=''.join(f'<div><dt>{escape(k)}</dt><dd>{escape(str(v))}</dd></div>' for k,v in ds)
+        cards.append(f"<section><h2>{escape(name)}</h2><meter aria-label='Доля успешных запросов' "
+                     f"min='0' max='{d['n']}' value='{d['correct']}'></meter><dl>{lines}</dl></section>")
+    grow = summary['knit']['growth'].get('GROW',[])
+    points = ''.join(f'<li>Шаг {i+1} · {value} байт '
+                     f'<meter min="0" max="{max(grow)}" value="{value}"></meter></li>'
+                     for i,value in enumerate(grow))
+    graph = f'<h2>Рост тетради в сценарии GROW</h2><ol>{points}</ol>' if points else ''
+    return """<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knit — результаты пилота</title>
+<style>
+body{background:#f5f2eb;color:#21312b;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:980px;margin:auto;padding:40px 22px}
+h1{font-size:clamp(2rem,4vw,3rem);margin:.1em 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}
+section{padding:18px 22px;background:#fff;border:1px solid #d5ded3;border-radius:12px}
+meter{width:100%;height:22px}dl div{padding:8px 0;border-bottom:1px solid #dae1d8}
+dt{font-size:.87rem;color:#436054}dd{font-weight:620;margin:0}a{color:#145944}
+</style><main><h1>Knit — результаты пилота</h1>""" + (
+        f"<p>{meta['cases']} историй · {meta['repeat']} повтора · {escape(meta['mode_info'])}</p>"
+        f"<div class='grid'>{''.join(cards)}</div>{graph}") + """
+<p>Показатели рассчитаны из записанных трейсов. Намеренно вызванные таймауты включены в счётчик ошибок.
+Ответы выдаются целиком, поэтому TTFT равен E2E.</p>
+<p><a href="report.md">Отчёт</a> · <a href="summary.json">Метрики JSON</a> ·
+<a href="traces.jsonl">Трейсы JSONL</a></p></main></html>"""
+
+
 def main():
     p = argparse.ArgumentParser(description='Сравнение Knit и плоской тетради')
-    p.add_argument('--data', type=Path, default=ROOT/'eval/dev.jsonl')
-    p.add_argument('--out', type=Path, default=ROOT/'results/kt3')
+    p.add_argument('--data', type=Path, nargs='+',
+                   default=[ROOT/'eval/dev.jsonl',ROOT/'eval/check.jsonl'])
+    p.add_argument('--out', type=Path, default=ROOT/'results/kt4')
     p.add_argument('--repeat', type=int, default=3)
     p.add_argument('--split', choices=['dev','check','full'], default='full')
     a = p.parse_args()
     if a.repeat <= 0:
         p.error('Число повторов должно быть положительным')
-    raw = a.data.read_bytes()
-    cases = [json.loads(row) for row in raw.decode('utf-8-sig').splitlines() if row.strip()]
+    manifest = json.loads((ROOT/'eval/freeze.json').read_text(encoding='utf-8'))
+    cases, files = [], {}
+    for data in a.data:
+        raw = data.read_bytes().replace(b'\r\n',b'\n')
+        rows = [json.loads(row) for row in raw.decode('utf-8-sig').splitlines() if row.strip()]
+        sha = hashlib.sha256(raw).hexdigest()
+        if data.name in manifest['parts']:
+            spec = manifest['parts'][data.name]
+            count = sum(step['action']=='ask' for case in rows for step in case['steps'])
+            if sha != spec['sha256'] or len(rows) != spec['stories'] or count != spec['queries']:
+                p.error(f'{data}: файл не совпадает с замороженным манифестом')
+        cases.extend(rows)
+        files[data.name] = sha
     cases = [case for case in cases if a.split == 'full' or case['split'] == a.split]
     if not cases or len({c['id'] for c in cases}) != len(cases):
         p.error('Нет историй для этого раздела или найдены повторяющиеся ID')
-    meta = dict(file=a.data.name, sha256=hashlib.sha256(raw).hexdigest(), cases=len(cases),
+    meta = dict(file=', '.join(files), sha256=hashlib.sha256(''.join(files.values()).encode()).hexdigest(),
+                files=files, protocol=manifest['protocol'], cases=len(cases),
                 repeat=a.repeat, split=a.split, time=datetime.now(timezone.utc).isoformat(),
                 python=platform.python_version(), sqlite=sqlite3.sqlite_version, version=VERSION,
                 model=None, prompt_version=None, seed=None, temperature=None,
@@ -190,6 +258,7 @@ def main():
     (a.out/'summary.json').write_text(json.dumps(dict(metadata=meta, methods=result),
                                                   ensure_ascii=False,indent=2),encoding='utf-8')
     (a.out/'report.md').write_text(md_report(meta,result,failed),encoding='utf-8')
+    (a.out/'dashboard.html').write_text(dashboard(meta,result),encoding='utf-8')
     for mode,d in result.items():
         print(f"{mode}: {d['correct']}/{d['n']}, P95 {d['p95_ms']:.3f} ms")
     print(a.out.resolve())

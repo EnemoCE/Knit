@@ -1,0 +1,248 @@
+{
+  "metadata": {
+    "file": "dev.jsonl, check.jsonl",
+    "sha256": "7bad53d72536c1f86aa31ea499a08db6a53e4b24aaf2dba38b5b1ae3cdfb9252",
+    "files": {
+      "dev.jsonl": "6924df71701899c1b62eece3467fd0630139bce12c8e17dcfc053f38b4c5ceef",
+      "check.jsonl": "7bb5d0da57d6cbf753dee9cfb554ed99bba558ba60fb8208185cc88b85aba7f7"
+    },
+    "protocol": "knit-pilot-v1",
+    "cases": 13,
+    "repeat": 3,
+    "split": "full",
+    "time": "2026-12-20T14:56:05.451706+00:00",
+    "python": "3.12.16",
+    "sqlite": "3.55.0",
+    "version": "knit-0.1",
+    "model": null,
+    "prompt_version": null,
+    "seed": null,
+    "temperature": null,
+    "mode_info": "детерминированная проверка памяти"
+  },
+  "methods": {
+    "baseline": {
+      "correct": 22,
+      "n": 33,
+      "splits": {
+        "check": [
+          5,
+          14
+        ],
+        "dev": [
+          17,
+          19
+        ]
+      },
+      "refused": 33,
+      "clarify": 6,
+      "total_runs": 99,
+      "growth": {
+        "REV": [
+          463,
+          936,
+          1397
+        ],
+        "ASOF": [
+          430,
+          870
+        ],
+        "SCOPE": [
+          935
+        ],
+        "NOTE": [
+          460,
+          919
+        ],
+        "TOOLS": [
+          478
+        ],
+        "WRITE": [
+          514,
+          514,
+          514,
+          514,
+          1038
+        ],
+        "GROW": [
+          526,
+          1978,
+          3430,
+          4882
+        ],
+        "RETRACT": [
+          461,
+          987
+        ],
+        "CONFLICT": [
+          458,
+          920,
+          1378
+        ],
+        "ISOLATE": [
+          436
+        ],
+        "PARAPHRASE": [
+          380
+        ],
+        "COMPOUND": [
+          775
+        ],
+        "CONTEXT": [
+          694
+        ]
+      },
+      "repeat_correct": {
+        "1": 22,
+        "2": 22,
+        "3": 22
+      },
+      "p50_ms": 1.888,
+      "p95_ms": 2.797,
+      "cost_usd": 0,
+      "context_p95_bytes": 1332,
+      "source_bytes_max": 4882,
+      "cited": [
+        72,
+        72
+      ],
+      "status": {
+        "ok": 60,
+        "unknown": 30,
+        "clarify": 6,
+        "budget": 3
+      },
+      "tool_errors": 3,
+      "tool_calls": 174,
+      "average_steps": 1.76,
+      "p95_steps": 2,
+      "memory_hit": [
+        60,
+        99
+      ],
+      "irrelevant_context": [
+        12,
+        99
+      ],
+      "context_truncated": [
+        9,
+        99
+      ],
+      "actions_ok": 81,
+      "actions_total": 81
+    },
+    "knit": {
+      "correct": 30,
+      "n": 33,
+      "splits": {
+        "check": [
+          11,
+          14
+        ],
+        "dev": [
+          19,
+          19
+        ]
+      },
+      "refused": 30,
+      "clarify": 6,
+      "total_runs": 99,
+      "growth": {
+        "REV": [
+          463,
+          936,
+          1397
+        ],
+        "ASOF": [
+          430,
+          870
+        ],
+        "SCOPE": [
+          935
+        ],
+        "NOTE": [
+          460,
+          919
+        ],
+        "TOOLS": [
+          478
+        ],
+        "WRITE": [
+          514,
+          514,
+          514,
+          514,
+          1038
+        ],
+        "GROW": [
+          526,
+          1978,
+          3430,
+          4882
+        ],
+        "RETRACT": [
+          461,
+          987
+        ],
+        "CONFLICT": [
+          458,
+          920,
+          1378
+        ],
+        "ISOLATE": [
+          436
+        ],
+        "PARAPHRASE": [
+          380
+        ],
+        "COMPOUND": [
+          775
+        ],
+        "CONTEXT": [
+          694
+        ]
+      },
+      "repeat_correct": {
+        "1": 30,
+        "2": 30,
+        "3": 30
+      },
+      "p50_ms": 2.666,
+      "p95_ms": 3.677,
+      "cost_usd": 0,
+      "context_p95_bytes": 922,
+      "source_bytes_max": 4882,
+      "cited": [
+        102,
+        102
+      ],
+      "status": {
+        "ok": 57,
+        "conflict": 6,
+        "unknown": 18,
+        "clarify": 6,
+        "budget": 3,
+        "withdrawn": 6,
+        "partial": 3
+      },
+      "tool_errors": 3,
+      "tool_calls": 249,
+      "average_steps": 2.52,
+      "p95_steps": 4,
+      "memory_hit": [
+        63,
+        99
+      ],
+      "irrelevant_context": [
+        0,
+        99
+      ],
+      "context_truncated": [
+        3,
+        99
+      ],
+      "actions_ok": 81,
+      "actions_total": 81
+    }
+  }
+}
