@@ -105,11 +105,28 @@ class WebApp:
         if not hmac.compare_digest(str(token).encode("utf-8"),
                                    self.token.encode("utf-8")):
             raise WebError(403, "неверный токен")
-        name = check_name(fields.get("name", ""))
+        action = fields.get("action", "save")
+        if action not in ("ask", "save"):
+            raise WebError(400, "неизвестное действие")
         question = fields.get("question", "").strip()
         if not question or len(question) > MAX_QUESTION:
             raise WebError(400,
                            f"нужен вопрос длиной 1..{MAX_QUESTION} символов")
+        if action == "ask":
+            if set(fields) - {"action", "token", "question"}:
+                raise WebError(400, "лишние поля для поиска")
+            try:
+                from pathlib import Path
+                db = self.db if Path(self.db).is_file() else ":memory:"
+                memory = Memory(db, self.book)
+                try:
+                    result = answer(memory, question, mode="system")
+                finally:
+                    memory.close()
+            except sqlite3.Error:
+                raise WebError(500, "ошибка хранилища") from None
+            return {"action": "ask", "question": question, **result}
+        name = check_name(fields.get("name", ""))
         text = fields.get("text", "")
         if not text.strip():
             raise WebError(400, "нужен текст Markdown")
@@ -145,6 +162,15 @@ class WebApp:
             f"<p>Отдельная demo-БД: <code>{escape(str(self.db))}</code>, "
             f"тетрадь <code>{escape(self.book)}</code>.</p>",
         ]
+        out.append(
+            '<h2>Поиск BM25 без LLM</h2>'
+            '<form method="post" action="/">'
+            '<input type="hidden" name="action" value="ask">'
+            f'<input type="hidden" name="token" value="{escape(self.token)}">'
+            f'<label>Вопрос по тетради <input type="text" name="question" '
+            f'maxlength="{MAX_QUESTION}" required></label>'
+            '<button type="submit">Найти в сохранённых документах</button></form>'
+            '<h2>Добавить или обновить документ</h2>')
         if error:
             out.append(f'<p class="error" role="alert">{escape(error)}</p>')
         out.append(
@@ -169,10 +195,14 @@ class WebApp:
         label = STATUS_RU.get(status, status)
         out = [
             "<h2>Результат</h2>",
-            f"<p>Сохранено: <strong>{escape(str(result['name']))}</strong>, "
-            f"версия {result['version']}.</p>",
-            f"<p>Текст Markdown: <code>"
-            f"{escape(str(result.get('text', '')))}</code></p>",
+        ]
+        if result.get("action") != "ask":
+            out.append(
+                f"<p>Сохранено: <strong>{escape(str(result['name']))}</strong>, "
+            f"версия {result['version']}.</p>"
+                f"<p>Текст Markdown: <code>"
+            f"{escape(str(result.get('text', '')))}</code></p>")
+        out += [
             f"<p>Вопрос: {escape(str(result.get('question', '')))}</p>",
             f'<p class="status">Статус: {escape(label)}</p>',
             f"<p>Ответ: {escape(str(result.get('answer', '')))}</p>",
