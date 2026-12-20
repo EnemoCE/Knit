@@ -26,6 +26,14 @@ retract(fact_id) -> bool
     this call performed the retraction, False when the fact is already retracted,
     belongs to another book, or does not exist. Raises ``ValueError`` when
     ``fact_id`` is not a positive integer.
+resolve(subject, key) -> dict
+    Summarise the live facts for (subject, key) as ``{"status": ..., "facts":
+    ...}``. ``status`` is ``"unknown"`` when no live fact exists, ``"supported"``
+    when every live fact carries the same value, and ``"conflict"`` when at least
+    two different values are live. Different values are never overwritten:
+    recording a second, different value keeps both rows and yields ``"conflict"``.
+    ``facts`` holds every live fact as a dict ordered by ``id``. Raises
+    ``ValueError`` when subject or key is empty.
 """
 from datetime import datetime, timezone
 
@@ -162,3 +170,30 @@ class Facts:
                 "AND retracted_utc IS NULL",
                 (_utc_now(), fact_id, self.book))
             return cur.rowcount > 0
+
+    def resolve(self, subject, key):
+        """Summarise the live facts for (subject, key).
+
+        Returns ``{"status": ..., "facts": [...]}`` where ``status`` is:
+
+        - ``"unknown"``: no live fact exists for this (subject, key);
+        - ``"supported"``: every live fact carries the same value;
+        - ``"conflict"``: at least two different values are live.
+
+        Different values are never overwritten: recording a second, distinct
+        value keeps both rows and turns the status into ``"conflict"``.
+        ``facts`` lists every live (non-retracted, current-version) fact as a
+        dict ordered by ``id``. Raises ``ValueError`` when subject or key is
+        empty, mirroring ``record``'s validation.
+        """
+        self._require_text("subject", subject)
+        self._require_text("key", key)
+        live = self.list_facts(subject, key)
+        values = {row["value"] for row in live}
+        if not live:
+            status = "unknown"
+        elif len(values) > 1:
+            status = "conflict"
+        else:
+            status = "supported"
+        return {"status": status, "facts": live}
