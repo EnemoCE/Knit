@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from .memory import Memory
 from .search import answer
+from .dev_cases import run_scenarios
 
 ROOT = Path(__file__).resolve().parents[1] / "eval"
 CASES = ("add_search", "simple_morphemic")
@@ -35,6 +36,10 @@ def run(mode):
                                  question=turn["message"], **result))
         finally:
             memory.close()
+    # six synthetic dev chains, played in this run's mode only; the dev
+    # progon over both modes lives in knit.dev_cases.run_scenarios()
+    scenarios = [entry for entry in run_scenarios() if entry["mode"] == mode]
     return dict(mode=mode, model=None, prompt=None, seed=None, temperature=None,
-                provider_cost_usd=0, elapsed_ms=round((time.perf_counter()-start)*1000, 3),
-                sha256=files, turns=rows)
+                provider_cost_usd=0,
+                elapsed_ms=round((time.perf_counter() - start) * 1000, 3),
+                sha256=files, turns=rows, scenarios=scenarios)
