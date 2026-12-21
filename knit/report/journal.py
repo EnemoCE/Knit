@@ -2,6 +2,7 @@
 """Shared fields for model and tool rows. Only allow-listed metadata enters SQLite."""
 import hashlib
 import json
+import sqlite3
 import os
 from uuid import uuid4
 
@@ -14,14 +15,19 @@ def migrate(db):
     for table in ("model_calls", "tool_calls"):
         fields = dict(COLUMNS)
         if table == "model_calls":
-            fields.update(finish_reason="TEXT", tools="TEXT")
+            fields.update(finish_reason="TEXT", tools="TEXT", stage="TEXT",
+                          cached_tokens="INTEGER", balance_rub="REAL")
         else:
             fields.update(tool_call_id="TEXT", model="TEXT", input_tokens="INTEGER", output_tokens="INTEGER",
                           reasoning_tokens="INTEGER", cost_rub="REAL")
         existing = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
         for name, kind in fields.items():
             if name not in existing:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                try:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                except sqlite3.OperationalError:
+                    if name not in {c[1] for c in db.execute(f"PRAGMA table_info({table})")}:
+                        raise
 
 
 def outcome(error):

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run from the repository root with chainlit run knit/report/app.py."""
 import asyncio
+import os
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -14,10 +15,13 @@ if __package__ != "knit.report":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
-from knit.report.llm import RemoteDisabled
+from knit.report import spend
+from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
 
+load_env()
+os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
 config.ui.name = "Knit"
 if config.features.spontaneous_file_upload:
@@ -57,6 +61,7 @@ async def start():
         menu = cl.Message(content=f"**{store.book}** · {hint}", actions=actions)
         cl.user_session.set("menu", menu)
         await menu.send()
+        await spend.show_settings(store)
 
 
 async def select(session):
@@ -75,6 +80,7 @@ async def resume(action):
         if cl.user_session.get("number") or session not in store.sessions():
             return
         await select(session)
+        await spend.show_settings(store, session)
         for ref, role, text in store.history(session):
             await cl.Message(content=text + label(ref, store.materials(ref)),
                              type=f"{role}_message",
@@ -107,6 +113,11 @@ async def on_message(message):
     question = local_question(message.content)
     try:
         client = model_client() if question is None else None
+        if client:
+            spend.check()
+    except spend.BudgetReached as exc:
+        await cl.Message(content=str(exc)).send()
+        return
     except RemoteDisabled as exc:
         await cl.Message(content=str(exc)).send()
         return
@@ -129,8 +140,14 @@ async def on_message(message):
                 await cl.Message(content=text + label(address)).send()
                 return
             reply = cl.Message(content="")
-            address, error = await answer(store, session, ref, client, reply.stream_token,
-                                          papers=EuropePMC(), show=show_tool)
+            try:
+                address, error = await answer(store, session, ref, client, reply.stream_token,
+                                              papers=EuropePMC(), show=show_tool)
+            except spend.BudgetReached as exc:
+                await cl.Message(content=str(exc)).send()
+                return
+            finally:
+                await spend.show_settings(store, session)
             if error == "length":
                 reply.content = "Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
             elif error:

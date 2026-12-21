@@ -15,6 +15,11 @@ Smoke test from the repository root:
     python3 -m knit.report.llm "Расскажи короткий факт про космос."
 """
 import argparse
+from contextlib import closing
+from uuid import uuid4
+
+from . import journal, spend
+from .store import Store
 import json
 import os
 import sys
@@ -104,22 +109,36 @@ def chat(messages, model=None, temperature=0, max_tokens=1024, timeout=120):
     model = model or os.environ.get("KNIT_MODEL")
     if not model:
         raise LLMError("No model: pass model=… or set KNIT_MODEL")
+    settings()
+    spend.check()
+    meta = journal.metadata(uuid4().hex, messages, temperature=temperature, max_tokens=max_tokens,
+                            started_ms=round(time.time()*1000))
     started = time.perf_counter()
-    reply = _call("POST", "/chat/completions", dict(
-        model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,
-    ), timeout)
+    reply, text, error = {}, "", None
     try:
-        text = reply["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
-        raise LLMError("Unexpected reply shape: " + json.dumps(reply)[:500]) from None
-    if not text:
-        raise LLMError("Empty reply: " + json.dumps(reply, ensure_ascii=False)[:500])
-    return dict(
-        text=text,
-        model=reply.get("model", model),
-        usage=reply.get("usage") or {},
-        elapsed_ms=round((time.perf_counter() - started) * 1000),
-    )
+        reply = _call("POST", "/chat/completions", dict(
+            model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,
+        ), timeout)
+        try:
+            text = reply["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise LLMError("Unexpected reply shape") from None
+        if not text:
+            raise LLMError("Empty reply")
+    except (Exception, KeyboardInterrupt) as exc:
+        error = type(exc).__name__
+        if isinstance(exc, LLMError) and str(exc).startswith(("HTTP 401:", "HTTP 403:")):
+            error = "HTTP_" + str(exc)[5:8]
+        raise
+    finally:
+        elapsed = round((time.perf_counter() - started) * 1000)
+        if not isinstance(reply, dict):
+            reply = {}
+        usage = reply.get("usage") or {}
+        with closing(Store()) as store:
+            store.finish(None, None, model, messages, text, usage, elapsed, error,
+                         caller="dev", meta=meta)
+    return dict(text=text, model=reply.get("model", model), usage=usage, elapsed_ms=elapsed)
 
 
 def main(argv=None):
@@ -141,7 +160,7 @@ def main(argv=None):
                              ensure_ascii=False), file=sys.stderr)
         else:
             parser.error("give a prompt or --models")
-    except LLMError as error:
+    except (LLMError, spend.BudgetReached) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

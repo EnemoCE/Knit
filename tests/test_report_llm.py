@@ -24,6 +24,11 @@ def fake(payload, seen):
 
 class Client(unittest.TestCase):
     def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cwd = Path.cwd()
+        os.chdir(folder.name)
+        self.addCleanup(os.chdir, cwd)
         for target in (patch.dict(os.environ, ENV, clear=True), patch.object(llm, "load_env")):
             target.start()
             self.addCleanup(target.stop)
