@@ -4,6 +4,34 @@
   panel.hidden = true;
   panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
+  const field = document.createElement("label");
+  field.className="knit-wishes";
+  field.innerHTML='<span>Пожелания к этому отчёту</span><small role="status"></small><textarea rows="2" placeholder="Например, подробнее о методах"></textarea>';
+  panel.querySelector(".knit-actions").before(field);
+  const wishes=field.querySelector("textarea"), saved=field.querySelector("small");
+  let dirty=false, timer, saving=Promise.resolve();
+  function flush() {
+    clearTimeout(timer);
+    if(!dirty) return saving;
+    const body=wishes.value;
+    saving=saving.catch(()=>{}).then(async()=>{
+      const r=await fetch("/knit/wishes",{method:"POST",headers:{"X-Knit":"1"},body,keepalive:true});
+      if(!r.ok) throw Error();
+      if(body===wishes.value) {
+        dirty=false;
+        saved.textContent="Сохранено";
+      }
+    }).catch(()=>{ saved.textContent="Не сохранилось"; });
+    return saving;
+  }
+  wishes.oninput=()=>{
+    dirty=true;
+    saved.textContent="Сохраняем…";
+    clearTimeout(timer);
+    timer=setTimeout(flush,350);
+  };
+  wishes.onblur=flush;
+  window.addEventListener("pagehide",flush);
   const offer = document.createElement('section');
   offer.id = "knit-offer";
   offer.hidden = true;
@@ -18,6 +46,10 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:12px 20px}
+    .knit-wishes {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
+    .knit-wishes small {float:right;color:#6257c9;font-weight:400}
+    .knit-wishes textarea {display:block;width:100%;margin-top:5px;border:1px solid #d6d5e0;
+      border-radius:9px;padding:7px 10px;font-size:14px;font-weight:400;color:#232638;background:white;resize:vertical}
     .knit-actions {padding:10px 14px 0;display:flex;flex-wrap:wrap;gap:6px}
     #knit-panel .knit-actions button {color:#493eb3;background:#f3f1ff;font-size:13px}
     #knit-panel button:disabled {opacity:.55;cursor:default}
@@ -39,7 +71,7 @@
   button.id = "knit-report";
   button.textContent = "Отчёт";
   const retry = panel.querySelector("#knit-retry");
-  const status = panel.querySelector("span");
+  const status = panel.querySelector("header span");
   function toggle(open) {
     panel.hidden = !open;
     document.body.classList.toggle("knit-open",open);
@@ -51,6 +83,7 @@
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
+    if(!dirty && document.activeElement!==wishes) wishes.value=state.wishes || "";
     const busy = state.rebuild.active || state.state==="running";
     const failed = !busy && (state.rebuild.error || state.skipped>0);
     retry.disabled = busy || !state.rebuild.available;
@@ -75,7 +108,10 @@
         currentThread=thread;
         manual=muted=false;
       }
-      const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"}});
+      if(action==="repeat") await flush();
+      const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {
+        method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"},
+        body:action==="repeat" ? wishes.value : undefined});
       if(r.status===409) { window.alert((await r.json()).detail); return; }
       if(!r.ok) throw Error();
       const next = await r.json();

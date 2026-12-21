@@ -341,6 +341,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
                          history_messages=len(triggers), chat_span=origin)
+            if wishes:
+                state["wishes"] = wishes
             if repeat_base is not None:
                 state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
             if resumed_from:

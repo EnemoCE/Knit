@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from weakref import ref as weakref
 from uuid import uuid4
 
-from . import editor, model_options, report_queue
+from . import editor, model_options, report_queue, wishes
 from .chat import model_client
 from .store import Store
 from .versions import Versions
@@ -91,4 +91,4 @@ async def _run(store, lock, update):
         latest, base, refs = update
         client = model_client(model_options.choice(store).editor)
         await editor.edit(store, client, refs, f"repeat:{base}:{latest}:{uuid4().hex}",
-                          repeat_base=base, wishes=model_options.storage(store).get("wishes",""))
+                          repeat_base=base, wishes=wishes.combined(store))

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from langchain_core.messages import AIMessageChunk
 
-from knit.report import model_options, rebuild, report_queue
+from knit.report import model_options, rebuild, report_queue, wishes
 from knit.report.store import Store
 from knit.report.versions import Report, Section, Versions
 
@@ -70,7 +70,9 @@ class Rebuild(unittest.IsolatedAsyncioTestCase):
         model_options.storage(self.store)
         with self.store.db:
             self.store.db.execute("INSERT INTO model_preferences VALUES(?,?)",
-                                  (self.store.book, json.dumps(dict(editor="custom", wishes="Без формул"))))
+                                  (self.store.book, json.dumps(dict(editor="custom"))))
+        wishes.save(self.store,"Без формул",general=True)
+        wishes.save(self.store,"Добавь формулы")
         for number in (3,4):
             model = self.client.return_value = Model(write("Новая", "sec-1"), "Обновлено")
             rebuild.start(self.store)
@@ -82,6 +84,9 @@ class Rebuild(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((v.number,v.triggers), (number,tuple(refs)))
             self.assertEqual(v.operation.split(":")[:3],["repeat","1",str(number-1)])
             request = model.requests[0][1]["content"]
+            self.assertLess(request.index("Без формул"),request.index("Добавь формулы"))
+            self.assertIn("Добавь формулы",self.store.db.execute(
+                "SELECT state_read FROM model_calls ORDER BY rowid DESC LIMIT 1").fetchone()[0])
             for text in ("Основа","Первая","Вопрос два","Ответ два","Без формул"):
                 self.assertIn(text,request)
             for text in ("Вторая","Вопрос один","Новая","позже"):

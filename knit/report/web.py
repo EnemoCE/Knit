@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild
+from . import report_queue as queue, spend, rebuild, wishes
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -41,7 +41,7 @@ def status(store, thread=None):
     else:
         row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
-                enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=rebuild.status(store),
+                enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=rebuild.status(store), wishes=wishes.read(store),
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
                     for _,pair,_ in queue.pending(store))))
 
@@ -112,8 +112,14 @@ def install(app):
             return status(store,thread)
 
     @routes.post("/knit/{action}")
-    async def control(action: str, thread: str = ""):
+    async def control(request: Request, action: str, thread: str = ""):
         with closing(Store()) as store:
+            if action in ("wishes", "repeat"):
+                raw = await request.body()
+                if raw or action == "wishes":
+                    wishes.save(store, raw.decode("utf-8"))
+                if action == "wishes":
+                    return {"wishes": wishes.read(store)}
             if action == "start":
                 queue.configure(store, start=True)
                 queue.schedule(store)

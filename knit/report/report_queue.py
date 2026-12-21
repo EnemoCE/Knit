@@ -96,9 +96,9 @@ async def drain(store, client_factory=model_client, *, retry=False):
                 triggers = [ref for _, pair, _ in rows[:batch] for ref in pair]
             previous = failed.get(tuple(triggers))
             try:
-                from .model_options import storage
+                from . import wishes
                 await edit(store, client_factory(), triggers, uuid4().hex,
-                           wishes=storage(store).get("wishes",""),
+                           wishes=wishes.combined(store),
                            resume=previous[1] if previous else None)
             except (RuntimeError, ValueError, TimeoutError, asyncio.TimeoutError):
                 if not previous or failures(store, rows).get(tuple(triggers), (0,))[0] <= previous[0]:
