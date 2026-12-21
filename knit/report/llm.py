@@ -125,8 +125,10 @@ def chat(messages, model=None, temperature=0, max_tokens=1024, timeout=120):
             raise LLMError("Unexpected reply shape") from None
         if not text:
             raise LLMError("Empty reply")
-    except Exception as exc:
+    except (Exception, KeyboardInterrupt) as exc:
         error = type(exc).__name__
+        if isinstance(exc, LLMError) and str(exc).startswith(("HTTP 401:", "HTTP 403:")):
+            error = "HTTP_" + str(exc)[5:8]
         raise
     finally:
         elapsed = round((time.perf_counter() - started) * 1000)
