@@ -113,7 +113,7 @@ async def show_settings(store, session=None):
 
 
 def report(data):
-    lines = ["# Расходы Knit", "", f"По журналам этой копии — {data['total_rub']:.2f} ₽. "
+    lines = ["# Расходы Knit", "", f"Снимок на {data['updated_at']}. По журналам этой копии — {data['total_rub']:.2f} ₽. "
              f"Вызовов без цены — {data['unpriced']}.", ""]
     if data["balance_rub"] is not None:
         lines += [f"Остаток по ответу провайдера на {data['balance_at']} — {data['balance_rub']:.2f} ₽.", ""]

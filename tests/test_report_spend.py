@@ -18,8 +18,10 @@ class Spending(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(folder.name)
-        self.enterContext(patch.dict(os.environ, {"KNIT_BUDGET_RUB": "10"}, clear=True))
-        self.enterContext(patch.object(spend, "_warned", set()))
+        for target in (patch.dict(os.environ, {"KNIT_BUDGET_RUB": "10"}, clear=True),
+                       patch.object(spend, "_warned", set())):
+            target.start()
+            self.addCleanup(target.stop)
 
     def test_journal_rebuild_and_chat_scope(self):
         with closing(Store()) as store:
