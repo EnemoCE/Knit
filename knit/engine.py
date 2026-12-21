@@ -11,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from qdrant_client import QdrantClient, models as m
 
 from .memory import Memory
+from .research import policy
 from .ranking import rank
 from .traces import append
 
@@ -327,6 +328,14 @@ def retrieve(question:str)->str:
 
     try:
         rows=sync(q)
+        mem = Memory(db, book)
+        try:
+            _, blocked = policy(mem)
+        finally:
+            mem.close()
+        rows = {i: p for i, p in rows.items()
+                if not any((p["source"], p["version"], n) in blocked
+                           for n in range(p["line"], p["end"] + 1))}
         _,conflicts=wiki(rows)
 
         if not rows:
@@ -339,7 +348,7 @@ def retrieve(question:str)->str:
                 "chunks",
                 query=embed([question])[0],
                 limit=20
-            ).points
+            ).points if p.id in rows
         ]
     finally:
         q.close()
