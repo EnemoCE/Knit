@@ -1,0 +1,117 @@
+{
+  "metadata": {
+    "file": "dev.jsonl",
+    "sha256": "e9370730a23070ade5c29b393d72dd1c05cc0ed2b475f349fa0164a5b855b6f2",
+    "cases": 6,
+    "repeat": 3,
+    "split": "full",
+    "time": "2026-12-20T14:54:46.740283+00:00",
+    "python": "3.12.16",
+    "sqlite": "3.55.0",
+    "version": "knit-0.1",
+    "model": null,
+    "prompt_version": null,
+    "seed": null,
+    "temperature": null,
+    "mode_info": "детерминированная проверка памяти"
+  },
+  "methods": {
+    "baseline": {
+      "correct": 17,
+      "n": 19,
+      "splits": {
+        "dev": [
+          17,
+          19
+        ]
+      },
+      "repeat_correct": {
+        "1": 17,
+        "2": 17,
+        "3": 17
+      },
+      "p50_ms": 1.673,
+      "p95_ms": 2.235,
+      "cost_usd": 0,
+      "context_p95_bytes": 965,
+      "source_bytes_max": 1397,
+      "cited": [
+        42,
+        42
+      ],
+      "status": {
+        "ok": 36,
+        "unknown": 15,
+        "clarify": 3,
+        "budget": 3
+      },
+      "tool_errors": 3,
+      "tool_calls": 99,
+      "average_steps": 1.74,
+      "p95_steps": 3,
+      "memory_hit": [
+        36,
+        57
+      ],
+      "irrelevant_context": [
+        6,
+        57
+      ],
+      "context_truncated": [
+        0,
+        57
+      ],
+      "actions_ok": 42,
+      "actions_total": 42
+    },
+    "knit": {
+      "correct": 19,
+      "n": 19,
+      "splits": {
+        "dev": [
+          19,
+          19
+        ]
+      },
+      "repeat_correct": {
+        "1": 19,
+        "2": 19,
+        "3": 19
+      },
+      "p50_ms": 2.464,
+      "p95_ms": 3.514,
+      "cost_usd": 0,
+      "context_p95_bytes": 977,
+      "source_bytes_max": 1397,
+      "cited": [
+        48,
+        48
+      ],
+      "status": {
+        "ok": 36,
+        "conflict": 3,
+        "unknown": 12,
+        "clarify": 3,
+        "budget": 3
+      },
+      "tool_errors": 3,
+      "tool_calls": 141,
+      "average_steps": 2.47,
+      "p95_steps": 4,
+      "memory_hit": [
+        39,
+        57
+      ],
+      "irrelevant_context": [
+        0,
+        57
+      ],
+      "context_truncated": [
+        0,
+        57
+      ],
+      "actions_ok": 42,
+      "actions_total": 42
+    }
+  }
+}

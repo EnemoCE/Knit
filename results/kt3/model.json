@@ -1,0 +1,59 @@
+[
+  {
+    "status": "draft",
+    "value": "14 дней",
+    "quote": "Срок выдачи книги составляет 14 дней.",
+    "usage": {
+      "prompt_tokens": 307,
+      "completion_tokens": 12
+    },
+    "model": "qwen2.5-0.5b",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "prompt_version": "line-value-v2",
+    "seed": 42,
+    "temperature": 0,
+    "ms": 1732.833,
+    "cost_usd": 0,
+    "source_id": "notice-1",
+    "expected": "14 дней",
+    "passed": true
+  },
+  {
+    "status": "draft",
+    "value": "21 день",
+    "quote": "Новый срок выдачи книги составляет 21 день.",
+    "usage": {
+      "prompt_tokens": 308,
+      "completion_tokens": 12
+    },
+    "model": "qwen2.5-0.5b",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "prompt_version": "line-value-v2",
+    "seed": 42,
+    "temperature": 0,
+    "ms": 1355.695,
+    "cost_usd": 0,
+    "source_id": "notice-2",
+    "expected": "21 день",
+    "passed": true
+  },
+  {
+    "status": "draft",
+    "value": "28 дней",
+    "quote": "Журнал сообщает, что срок выдачи книги составляет 28 дней.",
+    "usage": {
+      "prompt_tokens": 312,
+      "completion_tokens": 12
+    },
+    "model": "qwen2.5-0.5b",
+    "revision": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "prompt_version": "line-value-v2",
+    "seed": 42,
+    "temperature": 0,
+    "ms": 1449.131,
+    "cost_usd": 0,
+    "source_id": "review-1",
+    "expected": "28 дней",
+    "passed": true
+  }
+]
