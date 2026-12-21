@@ -161,11 +161,17 @@ async def show_settings(store, session=None):
             fields.append(("limit", f"Использовано {total/limit:.0%} лимита с резервом", limit))
     except ValueError:
         pass
-    await cl.ChatSettings([
+    from .report_queue import preferences
+    from chainlit.input_widget import Switch, NumberInput, Tab
+    opts = preferences(store)
+    await cl.ChatSettings([Tab(id="report", label="Отчёт", inputs=[
+        Switch(id="offer", label="Предлагать отчёт", initial=bool(opts["offer"])),
+        NumberInput(id="batch", label="Обменов между обновлениями", initial=opts["batch"])
+    ]), Tab(id="spend", label="Расходы", inputs=[
         TextInput(id="spend_" + key, label=label, disabled=True,
                   initial=f"{amount:.2f} ₽" if amount is not None else "Нет данных")
         for key, label, amount in fields
-    ]).send()
+    ])]).send()
 
 
 def report(data):

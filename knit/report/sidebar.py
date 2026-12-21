@@ -42,7 +42,7 @@ def setup_sidebar():
                               timeframes=dict(today="Сегодня", yesterday="Вчера",
                                               previous7days="За неделю", previous30days="За месяц"))
     history["sidebar"]["actions"].update(open="Открыть панель", close="Свернуть панель")
-    lang["chat"]["settings"].update(title="Расходы", customize="По данным журнала этой копии Knit")
+    lang["chat"]["settings"].update(title="Настройки Knit", customize="Отчёт и расходы")
     history["thread"]["menu"]["rename"] = "Переименовать"
     history["thread"]["actions"]["rename"] = dict(
         title="Переименовать чат", description="Введите новое название.",

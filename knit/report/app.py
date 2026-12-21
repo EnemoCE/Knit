@@ -28,6 +28,9 @@ if config.run.host not in ("127.0.0.1", "localhost", "::1"):
     raise RuntimeError("Вход без пароля разрешён только на localhost")
 os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
 setup_sidebar()
+from chainlit.server import app as server
+from knit.report import web
+web.install(server)
 load_env()
 os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
@@ -210,3 +213,17 @@ async def on_message(message):
                 await cl.Message(content=text + label(address)).send()
                 return
             await respond(store, session, ref, client)
+
+
+@cl.on_settings_update
+async def options(values):
+    with closing(Store()) as store:
+        try:
+            k = float(values["batch"])
+            if not k.is_integer() or k < 1:
+                raise ValueError
+            report_queue.configure(store, batch=int(k), offer=bool(values["offer"]))
+            report_queue.schedule(store)
+        except (ValueError, KeyError, TypeError, OverflowError):
+            await cl.Message(content="Укажите число обменов от 1, без дробной части.").send()
+        await spend.show_settings(store, session_for(store, cl.context.session.thread_id))

@@ -1,0 +1,54 @@
+<style>
+.downloads {display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px;margin:0 0 16px}
+.changes {margin:0 0 16px;font-size:14px}
+summary {cursor:pointer;font-weight:600}
+ins,del {display:block;padding:5px;text-decoration:none}
+ins {background:#e5f8ee} del {background:#ffeded;text-decoration:line-through}
+dialog {width:min(590px,90vw);border:1px solid #dddfea;border-radius:16px;max-height:80vh;color:inherit}
+dialog::backdrop {background:#10132566}
+dialog div {white-space:pre-wrap;font-size:15px}
+dialog button {float:right}
+@media screen {
+ body[data-panel="1"] {padding:0 20px;font-size:15px}
+ [data-panel="1"] .layout {display:flex;flex-direction:column;padding-top:12px}
+ [data-panel="1"] header svg,[data-panel="1"] header span,[data-panel="1"] #sources {display:none}
+ [data-panel="1"] nav {order:-1;position:static;max-height:145px;margin:0 0 12px}
+ [data-panel="1"] nav h2 {padding:0 0 8px}
+ [data-panel="1"] nav a {padding:6px 10px}
+ [data-panel="1"] h1 {font-size:24px}
+ [data-panel="1"] table {display:block;overflow:auto}
+ [data-panel="1"] td {min-width:100px}
+}
+@media print {.downloads,.changes,dialog {display:none!important}}
+</style>
+<dialog><button onclick="this.parentNode.close()">Закрыть</button><h3></h3>
+<a target="_blank" rel="noopener">К сообщению в чате ↗</a><div></div></dialog>
+<script>
+const modal = document.querySelector("dialog");
+const {version,live,panel} = document.body.dataset;
+if (panel === "1") {
+  for(const a of document.querySelectorAll('nav a,.downloads a:last-child')) {
+    const url = new URL(a.href);
+    url.searchParams.set("panel","1");
+    a.href=url;
+  }
+}
+for(const a of document.querySelectorAll(".citation")) a.addEventListener("click", async e=>{
+  e.preventDefault();
+  const response = await fetch("/knit/source?anchor="+encodeURIComponent(a.hash.slice(1)));
+  if(!response.ok) {location.hash=a.hash;return}
+  const data = await response.json();
+  modal.querySelector("h3").textContent="Источник "+a.dataset.ref;
+  modal.querySelector("a").href=data.url;
+  modal.querySelector("div").textContent = [data.text, ...data.exchange.filter(r=>r[2]!==data.text)
+    .map(([id,role,text])=>id+" · "+(role==="user"?"Пользователь":"Ассистент")+"\n"+text)].join("\n\n");
+  modal.showModal();
+  modal.scrollTop=0;
+  if (parent!==window) parent.postMessage({step:data.step},location.origin);
+});
+if(live==="1") setInterval(async()=>{
+  if (document.hidden || modal.open) return;
+  const r=await fetch("/knit/status",{cache:"no-store"});
+  if(r.ok && (await r.json()).version>Number(version)) location.reload();
+},4000);
+</script>

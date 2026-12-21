@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Local report views and controls. Only the active notebook is accessible."""
+import asyncio
+import difflib
+import uuid
+from contextlib import closing
+from html import escape
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
+
+from . import report_queue as queue
+from .pdf import PDFUnavailable, pdf_bytes
+from .render import page_html
+from .store import Store
+from .versions import Versions
+
+_printing = asyncio.Semaphore(1)
+
+
+def status(store):
+    opts = queue.preferences(store)
+    v = Versions(store)
+    latest = store.db.execute("SELECT max(number) FROM report_versions WHERE book=?", (store.book,)).fetchone()[0]
+    row = store.db.execute("SELECT outcome FROM editor_runs WHERE book=? ORDER BY rowid DESC LIMIT 1",
+                           (store.book,)).fetchone()
+    state = row[0] if row else "idle"
+    available = not opts["enabled"] and opts["offer"] and not opts["dismissed"]
+    return dict(book=quote(store.book, safe=""), version=latest, state=state,
+                enabled=bool(opts["enabled"]), batch=opts["batch"],
+                suggest=bool(available and next(queue.pending(store), None)))
+
+
+def changes(versions, number):
+    if number <= 1:
+        return ""
+    rows = []
+    for key, (before,after) in sorted(versions.diff(number-1,number).items()):
+        def lines(side):
+            return [side[1].title, *side[1].body.splitlines()] if side else []
+        rows.append(f"<h3>{escape((after or before)[1].title)}</h3>")
+        for line in difflib.ndiff(lines(before), lines(after)):
+            if line[:2] in ("- ", "+ "):
+                tag = "del" if line.startswith("-") else "ins"
+                rows.append(f"<{tag}>{escape(line[2:])}</{tag}>")
+    return f'<details class="changes"><summary>Что изменилось с версии {number-1}</summary>{"".join(rows)}</details>'
+
+
+def excerpt(versions, anchor):
+    try:
+        text, exchange = versions.open_source(anchor)
+    except ValueError:
+        raise HTTPException(404) from None
+    ref = exchange[-1][0]
+    if anchor.startswith("s"):
+        ref = anchor.split(":")[0]
+    session = int(ref[1:].split(".")[0])
+    thread = versions.db.execute("SELECT id FROM chat_threads WHERE book=? AND session=?",
+                                 (versions.book, session)).fetchone()[0]
+    step = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread}/{ref}"))
+    return dict(text=text, exchange=exchange, status=exchange.status,
+                url=f"/thread/{quote(thread,safe='')}#knit-{step}", step=step)
+
+
+def install(app):
+    from chainlit.auth import get_current_user
+
+    def local(request: Request):
+        if request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise HTTPException(403)
+        if request.method != "GET" and (request.headers.get("x-knit") != "1" or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403)
+
+    routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
+
+    @routes.get("/knit/status")
+    async def current():
+        with closing(Store()) as store:
+            return status(store)
+
+    @routes.post("/knit/{action}")
+    async def control(action: str):
+        with closing(Store()) as store:
+            if action == "start":
+                queue.configure(store, start=True)
+                queue.schedule(store)
+            elif action == "dismiss":
+                queue.configure(store, dismiss=True)
+            elif action == "retry":
+                queue.schedule(store)
+            else:
+                raise HTTPException(404)
+            return status(store)
+
+    @routes.get("/knit/source")
+    async def source(anchor: str):
+        with closing(Store()) as store:
+            return excerpt(Versions(store),anchor)
+
+    @routes.get("/report/{book}")
+    @routes.get("/report/{book}/{number:int}")
+    async def show(book: str, number: int | None = None, version: int | None = None,
+                   format: str = "html", panel: bool = False):
+        with closing(Store()) as store:
+            if book != store.book:
+                raise HTTPException(404)
+            versions = Versions(store)
+            selected = version if version is not None else number
+            try:
+                item = versions.get(selected)
+            except ValueError:
+                raise HTTPException(404) from None
+            if not item:
+                raise HTTPException(404, "Версия не найдена")
+            headers = {"Cache-Control":"no-store", "X-Frame-Options":"SAMEORIGIN",
+                       "Referrer-Policy":"no-referrer"}
+            if format in ("md", "tags"):
+                md = item.report.render(store.source if format == "md" else None)
+                headers["Content-Disposition"] = f'attachment; filename="Knit-{item.number}-{format}.md"'
+                return Response(md, media_type="text/markdown", headers=headers)
+            html = page_html(item, versions.history(), store.source)
+            delta = changes(versions, item.number)
+        if format == "pdf":
+            try:
+                async with _printing:
+                    pdf = await asyncio.to_thread(pdf_bytes, html)
+            except PDFUnavailable as exc:
+                return HTMLResponse(html.replace("<main>", f"<main><p>{escape(str(exc))}</p>"),headers=headers)
+            headers["Content-Disposition"] = f'attachment; filename="Knit-{item.number}.pdf"'
+            return Response(pdf, media_type="application/pdf", headers=headers)
+        target = f"/report/{quote(book,safe='')}"
+        num = item.number
+        links = (f'<div class="downloads"><a href="?version={num}&format=md">Markdown</a>'
+                 f'<a href="?version={num}&format=tags">С тегами</a>'
+                 f'<a href="{target}/{num}" target="_blank" rel="noopener">Открыть отдельно ↗</a>'
+                 f'<a href="{target}">Последняя версия</a></div>')
+        extra = Path(__file__).with_name("report_view.html").read_text(encoding="utf-8")
+        html = html.replace("<main>", f'<main>{links}{delta}',1).replace(
+            "<body>",f'<body data-panel="{int(panel)}" data-version="{num}" data-live="{int(selected is None)}">',1)
+        return HTMLResponse(html.replace("</body>",extra+"</body>"), headers=headers)
+
+    # Chainlit ends with a catch-all SPA route. Put the report endpoints before it.
+    app.router.routes[0:0] = routes.routes
