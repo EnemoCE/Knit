@@ -49,7 +49,38 @@ def curve(points):
     return "\n".join(out+["</g></svg>"])
 
 
-def report(out, db, folder, dataset, selected, controls, results):
+def example(out, selected, controls, results, first):
+    # Prefer a case that actually changes as more context is supplied.
+    def score(q):
+        return bool(q["sources"]), len({r["answers"][q["id"]] for r in results})
+    q = max(selected, key=score)
+    lines = ["# Один вопрос на разной длине диалога", "",
+             "Для примера выбран вопрос с проверяемой цитатой и наибольшим числом разных ответов.", "",
+             "## Из первой беседы", ""]
+    for src in q["sources"]:
+        text = first[src["ref"]]
+        start = text.index(src["quote"])
+        left, right = max(0,start-220), start+len(src["quote"])+220
+        excerpt = ("…" if left else "")+text[left:right]+("…" if right<len(text) else "")
+        lines.extend([f'**{src["ref"]}**', "", "> " + excerpt.replace("\n","\n> "), "",
+                      "Дословная опора", "", "> " + src["quote"].replace("\n","\n> "), ""])
+    if not q["sources"]:
+        lines += ["В первой беседе нет подтверждающего фрагмента.", ""]
+    lines += [f'## Вопрос {q["id"]}', "", q["question"], ""]
+    lines.extend(f"- {k}. {v}" for k,v in q["options"].items())
+    lines += ["", f'Ключ **{q["answer"]}**. Буквы восстановлены после перемешивания.', "",
+              "| Контекст | Токенов | Повтор | Выбор | Зачёт |","|---|---:|---|---|---|"]
+    for row in [*controls,*results]:
+        answer = row["answers"][q["id"]]
+        repeat = row["repeat"] or "отсев"
+        passed = "да" if correct(row,q) else "нет"
+        lines.append(f'| {row["method"]} | {row["context_tokens"]:,} | {repeat} | {answer} | {passed} |')
+    lines += ["", "Оба ответа при отсеве исключены из итоговой точности. [Весь диалог](dialog.md)"]
+    (out/"example.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
+
+
+def report(out, db, folder, dataset, selected, controls, results, first):
+    example(out, selected, controls, results, first)
     dialog = (folder/"dialog.md").read_bytes()
     out.joinpath("dialog.md").write_bytes(dialog)
     encoded = json.dumps(dataset["questions"], sort_keys=True, ensure_ascii=False).encode()
@@ -116,9 +147,9 @@ def report(out, db, folder, dataset, selected, controls, results):
                "Цена в долларах неизвестна. Доли кэша рассчитаны по всем входным токенам.", "",
                "session содержит первую сессию, full-chat — все реплики. В articles после реплик идут "
                "открытые материалы, включая повторные открытия. Далее добавлены статьи из той же выдачи. "
-               "Точки ниже уже достигнутого размера пропускаются. Последняя добавочная статья может быть обрезана.", "",
+               "Следующие размеры вдвое и вчетверо больше базы, до 800 000 токенов без повторяющихся точек. Последняя добавочная статья может быть обрезана.", "",
                f"Всего с экзаменатором и отсевом — {spent(db):.2f} ₽. Резерв — {unknown_reserve(db):.2f} ₽.", "",
-               "[Диалог](dialog.md) · [Вопросы](questions.json) · [Отсев](screen.json) · "
+               "[Пример](example.md) · [Диалог](dialog.md) · [Вопросы](questions.json) · [Отсев](screen.json) · "
                "[По ответам](questions.csv) · [Ошибки](cases.md)", "",
                f"Дата UTC — {datetime.now(timezone.utc).date()}. SHA-256 набора \x60{digest}\x60.", "",
                "Модель и SHA-256 инструкций", "", *[f"- {m} · \x60{h}\x60" for m,h in meta]]

@@ -89,6 +89,16 @@ class MicroPilot(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([x["passed"] for x in rows], ["1"]*3+["0"]*3)
                 self.assertEqual((readers.OUT/"cases.md").read_text().count("Ключ"), 3)
                 self.assertIn("70.0%", (readers.OUT/"summary.md").read_text())
+                example = (readers.OUT/"example.md").read_text()
+                self.assertIn(text, example)
+                self.assertIn("Ключ **A**",example)
+                self.assertIn("full-chat",example)
                 ElementTree.parse(readers.OUT/"curve.svg")
             finally:
                 os.chdir(cwd)
+
+    def test_long_context_targets(self):
+        from bench.contexts import targets
+        self.assertEqual(list(targets(250000)),[("articles-2x",500000),("articles-4x",800000)])
+        self.assertEqual(list(targets(410000)),[("articles-2x",800000)])
+        self.assertEqual(list(targets(810000)),[])

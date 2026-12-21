@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Read only the completed calibration. No report, private chat or answer key here."""
 import json
+import re
 import sqlite3
 from contextlib import closing
 
@@ -52,6 +53,16 @@ def size(tok, text):
     return len(tok.encode(text, add_special_tokens=False).ids)
 
 
+def targets(base):
+    """Do not count the same context twice if a target is already reached."""
+    last = base
+    for factor in (2,4):
+        value = min(base*factor,800_000)
+        if value > last:
+            yield f"articles-{factor}x", value
+            last = value
+
+
 async def contexts(folder, tok, cache):
     first, messages, papers, hits = load_dialog(folder)
     yield "session", transcript(first)
@@ -66,27 +77,33 @@ async def contexts(folder, tok, cache):
     source.hits.update({h["id"]: h for h in hits})
     pool = iter(hits)
     extras = ""
-    for target in (200000, 400000):
-        if size(tok, text) >= target:
-            # Do not silently shorten the base transcript or count a duplicate run.
-            continue
-        while size(tok, text+extras) < target:
+    base = size(tok, text)
+    available = base
+    for method, target in targets(base):
+        while available < target:
             hit = next(pool, None)
             if hit is None:
                 raise StopRun("Не хватило открытых статей из выдачи для дополнительного контекста")
+            if not re.fullmatch(r"PMC[0-9]+", hit["pmcid"]):
+                continue
             path = cache / (hit["pmcid"] + ".txt")
             if not path.exists():
                 article = await source.open_paper(hit["id"])
                 if not article["full"]:
                     continue
                 path.write_text(article["body"], encoding="utf-8")
-            extras += f"\n\n[{hit['id']}] {hit['title']} {hit['url']}\n" + path.read_text(encoding="utf-8")
+            chunk = f"\n\n[{hit['id']}] {hit['title']} {hit['url']}\n" + path.read_text(encoding="utf-8")
+            extras += chunk
+            available += size(tok,chunk)
         # Only the appended distractors may end partway through an article.
         lo, hi = 0, len(extras)
         while lo < hi:
             mid = (lo+hi+1)//2
-            if size(tok, text+extras[:mid]) <= target:
+            if size(tok, extras[:mid]) <= target-base:
                 lo = mid
             else:
                 hi = mid-1
-        yield f"articles-{target//1000}k", text+extras[:lo]
+        candidate = text+extras[:lo]
+        while size(tok,candidate) > target:
+            candidate = candidate[:-8]
+        yield method, candidate

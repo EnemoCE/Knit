@@ -22,7 +22,7 @@ from .questions import prepare, validate, decode_answers
 PROMPTS = Path(__file__).resolve().parents[1] / "knit/report/prompts"
 OUT = Path("results/report/pilot/m1")
 RUN = Path("runs/pilot/m1")
-METHODS = ["session", "full-chat", "articles", "articles-200k", "articles-400k"]
+METHODS = ["session", "full-chat", "articles", "articles-2x", "articles-4x"]
 
 
 def prompt(name):
@@ -87,8 +87,7 @@ class Pilot:
         raise StopRun(f"{key} не завершён ({error})")
 
     async def examine(self, first, path):
-        focus = ("Часть вопросов посвяти выводам, которые позднее уточнили в пределах этого фрагмента. "
-                 "В качестве источников используй только адреса реплик из фрагмента.")
+        focus = prompt("focus-m1")
         system = prompt("examiner").replace("{count}", "20").replace("{focus}", focus)
         messages = [dict(role="system", content=system), dict(role="user", content=transcript(first))]
         def require_twenty(data):
@@ -146,7 +145,7 @@ async def run(args):
                 continue
             for repeat in range(1, args.repeats+1):
                 results.append(await pilot.read(method, text, selected, repeat))
-                report(OUT, store.db, args.dialog, dataset, selected, controls, results)
+                report(OUT, store.db, args.dialog, dataset, selected, controls, results, first)
             if set(args.methods) <= {r["method"] for r in results}:
                 break
         print(f"М1 завершён. Списано {spent(store.db)} ₽, резерв {unknown_reserve(store.db):.2f} ₽.")
