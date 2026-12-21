@@ -43,17 +43,17 @@ class EuropePMC:
         self.hits = {}
 
     async def _get(self, path, **params):
-        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "LiteratureSearch/1.0"}) as http:
-            for attempt in range(3):
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "LiteratureSearch/1.0"}) as http:
+            for attempt in range(2):
                 try:
                     r = await http.get(API + path, params=params)
                     r.raise_for_status()
                     return r
                 except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                    if exc.response.status_code not in (429, 500, 502, 503, 504) or attempt == 1:
                         raise
                 except httpx.TransportError:
-                    if attempt == 2:
+                    if attempt == 1:
                         raise
                 await asyncio.sleep(2 ** attempt)
 
@@ -121,7 +121,7 @@ async def execute(store, source, user_ref, call, show, parent, model):
     try:
         if name == "search_papers":
             query = args["query"]
-            if store.book != "default" and store.book.casefold() in query.casefold().split():
+            if re.search(r"(?<!\w)" + re.escape(store.book) + r"(?!\w)", query, flags=re.I):
                 raise ValueError("Уберите имя тетради из запроса")
             result = await source.search_papers(**args)
         elif name == "open_paper":
@@ -143,11 +143,15 @@ async def execute(store, source, user_ref, call, show, parent, model):
     elapsed = round((time.monotonic() - started) * 1000)
     output = journal.pack(result)
     info = dict(parent, parent_id=parent["span_id"], span_id=uuid4().hex, started_ms=started_ms)
+    if error:
+        status = "timeout" if "timeout" in error.lower() else "tool_error"
+    else:
+        status = "ok"
     with store.db:
         journal.insert(store.db, "tool_calls", book=store.book, user_ref=user_ref, name=name,
                        input=journal.pack(args), output=output, elapsed_ms=elapsed, error=error,
                        model=model, kind="tool", state_read=journal.pack(read), cost_rub=0,
-                       state_written=journal.pack(written), outcome="tool_error" if error else "ok",
+                       state_written=journal.pack(written), outcome=status,
                        **info)
     if show:
         await show(name, args, result)

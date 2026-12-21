@@ -120,6 +120,8 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                 model = meta.get("model_name") or model
                 finish = meta.get("finish_reason") or finish
                 if getattr(part, "tool_call_chunks", None):
+                    if first is None:
+                        first = round((time.monotonic() - started) * 1000)
                     combined = part if combined is None else combined + part
                 if part.text:
                     if first is None:
