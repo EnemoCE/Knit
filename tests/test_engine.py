@@ -79,6 +79,21 @@ class Engine(unittest.TestCase):
         self.mem.put("a","Orion цена 700")
         self.assertIn("a v2 L1-1",self.ask())
 
+    def test_verified_filter(self):
+        from knit.research import Book
+        self.add()
+        self.mem.put("b","Orion цена 700")
+        b = Book(self.mem)
+        for src, value in [("a","500"),("b","700")]:
+            fid = b.confirm(src,1,1,"Orion","цена",value,"2026-01-01",1)
+        self.assertEqual(json.loads(e.retrieve("Orion")), [])
+        b.choose(fid,"review")
+        hits = e.retrieve("Orion")
+        self.assertIn("700", hits)
+        self.assertNotIn("500", hits)
+        b.facts.retract(fid)
+        self.assertNotIn("700", e.retrieve("Orion"))
+
     def test_stale(self):
         self.add()
         self.ask()

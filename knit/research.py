@@ -3,6 +3,7 @@ import argparse, json, os, re, time, uuid
 from datetime import date
 from .memory import Memory
 from .facts import Facts
+from .aliases import AliasView, AliasWriter, field, value_key
 from .ranking import rank
 from .traces import append
 
@@ -15,7 +16,137 @@ def contains(line, value):
     )
 
 
-class Book:
+class EvidenceView(AliasView):
+    def __init__(self, mem):
+        self.db, self.book = mem.db, mem.book
+
+    def groups(self):
+        rows = self.db.execute("""
+            SELECT id,subject,key,value,source,version,
+                   line,day,confidence
+            FROM facts f JOIN verified ON fid=id
+            WHERE book=?
+            AND retracted_utc IS NULL
+            AND version=(
+                SELECT max(version) FROM sources
+                WHERE book=f.book AND name=f.source
+            )
+            ORDER BY id
+        """,(self.book,))
+
+        groups = {}
+        aliases = self.aliases()
+        display = {}
+        roots = set(aliases.values())
+
+        for i,s,k,x,a,v,n,d,c in rows:
+            s = aliases.get(s, s)
+            name = x.casefold()
+            x = aliases.get(name, name if name in roots else x)
+            x = display.setdefault((s, k, value_key(x)), x)
+            groups.setdefault((s,k),[]).append(dict(
+                id=i,
+                value=x,
+                source=a,
+                version=v,
+                line=n,
+                date=d,
+                confidence=c
+            ))
+
+        return groups
+
+    def resolve(self, rows, choose=None, reason=""):
+        pair = self.db.execute(
+            "SELECT subject,key FROM facts WHERE id=?",
+            (rows[0]["id"],)
+        ).fetchone()
+
+        # A decision belongs to one evidence set and the relevant alias revisions.
+        names = self.variants(pair[0])
+        last = max(self.db.execute("""
+            SELECT coalesce(max(id),0) FROM facts JOIN verified ON fid=id
+            WHERE book=? AND subject=? AND key=?
+        """,(self.book, name, pair[1])).fetchone()[0] for name in names)
+        identity = [last, [r["id"] for r in rows]]
+        relevant = set(names) | {r["value"].casefold() for r in rows}
+        revision = max((e["id"] for e in self.alias_history()
+                        if e["alias"] in relevant or e["canonical"] in relevant), default=0)
+        if revision:
+            identity.append(revision)
+        members = json.dumps(identity)
+        clash = len({value_key(r["value"]) for r in rows}) > 1
+
+        if choose is not None:
+            if (
+                not clash
+                or not reason.strip()
+                or choose not in [r["id"] for r in rows]
+            ):
+                raise ValueError("invalid decision")
+
+            self.db.execute("""
+                INSERT INTO decisions
+                (book,members,winner,reason)
+                VALUES(?,?,?,?)
+            """,(self.book,members,choose,reason))
+
+        decision = self.db.execute("""
+            SELECT winner,reason FROM decisions
+            WHERE book=? AND members=?
+            ORDER BY rowid DESC LIMIT 1
+        """,(self.book,members)).fetchone()
+
+        if not clash:
+            decision = None
+
+        winner = (
+            decision[0] if decision
+            else None if clash
+            else rows[0]["id"]
+        )
+
+        return dict(
+            value=next(
+                (r["value"] for r in rows
+                 if r["id"]==winner),None
+            ),
+            status=(
+                "resolved" if decision
+                else "conflict" if clash
+                else "supported"
+            ),
+            current=winner,
+            reason=decision[1] if decision else "",
+            facts=rows
+        )
+
+
+def policy(mem):
+    """Return current decisions and excluded source lines without writes."""
+    db = mem.db
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='verified'").fetchone():
+        return {}, set()
+    blocked = set(db.execute("""
+        SELECT source,version,line FROM facts JOIN verified ON fid=id
+        WHERE book=? AND retracted_utc IS NOT NULL
+    """, (mem.book,)))
+    view = EvidenceView(mem)
+    decisions = {}
+    for pair, rows in view.groups().items():
+        if len({r["value"] for r in rows}) < 2:
+            continue
+        result = view.resolve(rows)
+        winner = result["current"]
+        if winner is not None:
+            decisions[pair] = winner, result["reason"]
+        for r in rows:
+            if r["id"] != winner:
+                blocked.add((r["source"], r["version"], r["line"]))
+    return decisions, blocked
+
+
+class Book(EvidenceView, AliasWriter):
     def __init__(self, mem):
         self.mem = mem
         self.db = mem.db
@@ -23,6 +154,13 @@ class Book:
         self.facts = Facts(mem)
 
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS alias_events(
+          id INTEGER PRIMARY KEY, book TEXT, alias TEXT, canonical TEXT,
+          action TEXT, reason TEXT, recorded TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS fact_mentions(
+          fid INTEGER PRIMARY KEY, mention TEXT, value_mention TEXT
+        );
         CREATE TABLE IF NOT EXISTS verified(
           fid INTEGER PRIMARY KEY,
           day TEXT,
@@ -40,7 +178,7 @@ class Book:
 
     def confirm(
         self, source, version, line, subject,
-        key, value, day, confidence
+        key, value, day, confidence, *, mention=None, value_mention=None
     ):
         version = int(version)
         line = int(line)
@@ -72,7 +210,8 @@ class Book:
                 not 1 <= line <= len(lines)
                 or not all(
                     contains(lines[line-1],a)
-                    for a in (s,x)
+                    for a in (s if mention is None else field(mention),
+                              x if value_mention is None else field(value_mention))
                 )
             ):
                 raise ValueError(
@@ -111,98 +250,16 @@ class Book:
             if metadata != (day,confidence):
                 raise ValueError("metadata differs")
 
+            supplied = (mention, value_mention)
+            self.db.execute("INSERT OR IGNORE INTO fact_mentions VALUES(?,?,?)",
+                            (fid, *supplied))
+            if self.db.execute("SELECT mention,value_mention FROM fact_mentions WHERE fid=?",
+                               (fid,)).fetchone() != supplied:
+                raise ValueError("mentions differ")
             return fid
 
-    def groups(self):
-        rows = self.db.execute("""
-            SELECT id,subject,key,value,source,version,
-                   line,day,confidence
-            FROM facts f JOIN verified ON fid=id
-            WHERE book=?
-            AND retracted_utc IS NULL
-            AND version=(
-                SELECT max(version) FROM sources
-                WHERE book=f.book AND name=f.source
-            )
-            ORDER BY id
-        """,(self.book,))
-
-        groups = {}
-
-        for i,s,k,x,a,v,n,d,c in rows:
-            groups.setdefault((s,k),[]).append(dict(
-                id=i,
-                value=x,
-                source=a,
-                version=v,
-                line=n,
-                date=d,
-                confidence=c
-            ))
-
-        return groups
-
-    def resolve(self, rows, choose=None, reason=""):
-        pair = self.db.execute(
-            "SELECT subject,key FROM facts WHERE id=?",
-            (rows[0]["id"],)
-        ).fetchone()
-
-        last = self.db.execute("""
-            SELECT max(id)
-            FROM facts JOIN verified ON fid=id
-            WHERE book=? AND subject=? AND key=?
-        """,(self.book,*pair)).fetchone()[0]
-
-        members = json.dumps([
-            last,[r["id"] for r in rows]
-        ])
-
-        clash = len({r["value"] for r in rows})>1
-
-        if choose is not None:
-            if (
-                not clash
-                or not reason.strip()
-                or choose not in [r["id"] for r in rows]
-            ):
-                raise ValueError("invalid decision")
-
-            self.db.execute("""
-                INSERT INTO decisions
-                (book,members,winner,reason)
-                VALUES(?,?,?,?)
-            """,(self.book,members,choose,reason))
-
-        decision = self.db.execute("""
-            SELECT winner,reason FROM decisions
-            WHERE book=? AND members=?
-            ORDER BY rowid DESC LIMIT 1
-        """,(self.book,members)).fetchone()
-
-        winner = (
-            decision[0] if decision
-            else None if clash
-            else rows[0]["id"]
-        )
-
-        return dict(
-            value=next(
-                (r["value"] for r in rows
-                 if r["id"]==winner),None
-            ),
-            status=(
-                "resolved" if decision
-                else "conflict" if clash
-                else "supported"
-            ),
-            current=winner,
-            reason=decision[1] if decision else "",
-            facts=rows
-        )
-
     def inspect(self,s,k):
-        pair = (s.casefold(),k.casefold())
+        pair = (self.canonical(s), k.strip().casefold())
         rows = self.groups().get(pair)
 
         if not rows:
@@ -218,6 +275,12 @@ class Book:
                 self.book,r["source"],r["version"]
             )).fetchone()[0]
 
+            original = self.db.execute("""
+                SELECT f.subject, f.value, m.mention, m.value_mention
+                FROM facts f LEFT JOIN fact_mentions m ON m.fid=f.id WHERE f.id=?
+            """, (r["id"],)).fetchone()
+            r.update(original_subject=original[0], original_value=original[1],
+                     mention=original[2], value_mention=original[3])
             r["quote"] = body.splitlines()[r["line"]-1]
 
         return dict(
