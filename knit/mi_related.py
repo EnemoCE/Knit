@@ -138,7 +138,7 @@ def related(book: Book, question: str, limit: int = 5) -> List[dict]:
 
     # BM25 seeds: one label per live slot, ranked against the question.
     slots = sorted(live)
-    labels = [_label(slot[0], slot[1],
+    labels = [_label(" ".join(book.variants(slot[0])), slot[1],
                      [row["value"] for row in live[slot]])
               for slot in slots]
     seeds = [slots[index] for index in rank(question, labels)]

@@ -90,7 +90,7 @@ def summarize(book: Book, subject: str) -> dict:
     if not isinstance(subject, str) or not subject.strip():
         raise ValueError("invalid subject")
 
-    target = subject.strip().casefold()
+    target = book.canonical(subject)
     groups = book.groups()
     bodies: Dict[tuple, List[str]] = {}
 

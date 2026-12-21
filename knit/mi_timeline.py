@@ -81,7 +81,7 @@ def timeline(book: Book, subject: str, key: str) -> List[dict]:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(field + " must be a non-empty string")
 
-    pair = (subject.strip().casefold(), key.strip().casefold())
+    pair = (book.canonical(subject), key.strip().casefold())
 
     # Current evidence, straight from the engine: the live rows of this
     # slot and the conflict state of the slot as a whole. ``resolve``
@@ -99,8 +99,8 @@ def timeline(book: Book, subject: str, key: str) -> List[dict]:
         row[0]: (row[1], row[2])
         for row in book.db.execute(
             "SELECT fid, day, confidence FROM verified WHERE fid IN "
-            "(SELECT id FROM facts WHERE book=? AND subject=? AND key=?)",
-            (book.book, *pair),
+            "(SELECT id FROM facts WHERE book=? AND key=?)",
+            (book.book, pair[1]),
         )
     }
 
@@ -119,7 +119,9 @@ def timeline(book: Book, subject: str, key: str) -> List[dict]:
 
     fact_rows: List[dict] = []
     fact_ids: Set[int] = set()
-    for row in book.facts.list_facts(pair[0], pair[1], True):
+    history = [r for name in book.variants(pair[0])
+               for r in book.facts.list_facts(name, pair[1], True)]
+    for row in sorted(history, key=lambda item: item["id"]):
         fid = row["id"]
         fact_ids.add(fid)
         reasons: List[str] = []
@@ -167,7 +169,7 @@ def timeline(book: Book, subject: str, key: str) -> List[dict]:
             parsed = json.loads(members_json)
             members = sorted(int(i) for i in parsed[1]) if (
                 isinstance(parsed, list)
-                and len(parsed) == 2
+                and len(parsed) in (2, 3)
                 and isinstance(parsed[1], list)
             ) else []
         except (TypeError, ValueError):
