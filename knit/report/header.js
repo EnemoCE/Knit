@@ -45,7 +45,7 @@
     if(!dirty) return saving;
     const body=wishes.value, thread=currentThread, target=state.report_id;
     saving=saving.catch(()=>{}).then(async()=>{
-      const r=await fetch("/knit/wishes?thread="+encodeURIComponent(thread)+"&report_id="+encodeURIComponent(target),{method:"POST",headers:{"X-Knit":"1"},body,keepalive:true});
+      const r=await fetch("/knit/wishes?thread="+encodeURIComponent(thread)+"&report_id="+encodeURIComponent(target),{method:"POST",headers:{"X-Knit":"1"},body,keepalive:true,signal:AbortSignal.timeout(8000)});
       if(!r.ok) throw Error();
       if(body===wishes.value && thread===currentThread && target===state.report_id) {
         dirty=false;
@@ -124,7 +124,7 @@
   panel.querySelector(".knit-size").before(timing);
   const stage = timing.querySelector("span");
   const elapsed = timing.querySelector("time");
-  let startedAt = null, disconnected = false;
+  let startedAt = null;
   function tick() {
     if (startedAt===null) return;
     const total = Math.max(0, Math.floor((performance.now()-startedAt)/1000));
@@ -134,7 +134,6 @@
   }
   setInterval(tick,1000);
   function showTiming(next) {
-    disconnected=false;
     const t=next.timing || {};
     const running=next.enabled && (next.state==="running" || next.rebuild?.active);
     const parts=[];
@@ -154,7 +153,6 @@
   }
   function connectionLost() {
     startedAt=null;
-    disconnected=true;
     status.textContent="Нет связи с сервером";
     button.textContent="Отчёт · нет связи";
     timing.hidden=true;
@@ -255,9 +253,10 @@
         manual=muted=false;
       }
       if(action==="repeat" || action==="bind") await flush();
+      if (!request.current()) return;
       const target = post && state.report_id ? "&report_id="+encodeURIComponent(state.report_id) : "";
       const send = async (name,payload)=>fetch("/knit/"+name+"?thread="+encodeURIComponent(thread)+target,{
-        method: post?"POST":"GET",signal:request.signal,cache:"no-store",headers:{"X-Knit":"1"},
+        method: post?"POST":"GET",signal:post ? AbortSignal.timeout(12000) : request.signal,cache:"no-store",headers:{"X-Knit":"1"},
         body:name==="repeat" ? wishes.value : JSON.stringify(payload)});
       let response = await send(action,data);
       while (true) {
@@ -280,7 +279,8 @@
     } catch {
       if (!request.current()) return;
       connectionLost();
-      if(post) window.alert("Не удалось подтвердить действие. Дождитесь восстановления связи с Knit.");
+      if(post) panel.querySelector("p").textContent =
+        "Ответ сервера не получен. Проверяем состояние. Повторно запрос не отправляем.";
     } finally {request.finish()}
   }
   button.onclick = ()=> {
@@ -397,5 +397,6 @@
   followHash();
   renderHeader();
   sync();
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden) sync(); });
   setInterval(()=>sync(),3000);
 })();

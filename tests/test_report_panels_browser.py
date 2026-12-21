@@ -164,10 +164,9 @@ class BrowserPanels(unittest.TestCase):
         with patch.object(report_queue, "edit", self.edit), patch.object(editor, "edit", self.edit), \
                 patch.object(report_queue, "model_client", return_value=object()), serve(outer) as url:
             output = subprocess.run([
-                pdf._browser(), "--headless", "--no-first-run", "--no-default-browser-check",
-                "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                pdf._browser(), *pdf.headless_args(self.root),
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--virtual-time-budget=30000",
-                f"--user-data-dir={self.root/'profile'}", "--dump-dom", url+"/driver"
+                "--dump-dom", url+"/driver"
             ], check=True, timeout=40, capture_output=True, text=True,
                 env={k: os.environ[k] for k in ("PATH","HOME","TMPDIR","LANG") if k in os.environ})
         self.assertIn("<title>passed</title>", output.stdout[:350])
