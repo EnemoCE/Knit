@@ -3,7 +3,7 @@
 import re
 from types import SimpleNamespace
 
-from .markup import Citations, _plain
+from .markup import Citations, _plain, reader_text
 
 _MARKER = re.compile(r"\[(d[1-9][0-9]*)\]")
 
@@ -46,4 +46,5 @@ def chat_text(text, store):
         if row:
             papers[ref] = dict(zip(("name", "title", "authors", "year", "journal", "doi", "url", "full"), row))
     body, sources = display(text, papers)
+    body = reader_text(body, store.source)
     return body + "\n\n### Источники\n\n" + "\n\n".join(sources) if sources else body

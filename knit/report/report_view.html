@@ -61,7 +61,7 @@ if (panel === "1") for(const a of document.querySelectorAll(".citation[data-anch
       modal.querySelector("div").textContent = data.exchange
         .map(([,role,text])=>(role==="user"?"Вы":"Ассистент")+"\n"+text).join("\n\n");
       if (parent!==window) {
-        parent.postMessage({step:data.step},location.origin);
+        parent.postMessage({step:data.step,quote:data.text},location.origin);
       } else {
         location.assign(data.url);
       }

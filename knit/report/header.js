@@ -177,9 +177,10 @@
     @media(max-width:540px){#knit-spending,#knit-report {font-size:12px;padding:6px 4px}}
   `;
   let focus = location.hash.startsWith("#knit-") ? location.hash.slice(6) : "";
-  function highlight(id) {
+  function highlight(id,quote) {
     const el = document.getElementById(id) || document.getElementById("step-"+id);
     if (!el) return false;
+    if (window.knitReveal?.(el,quote)) return true;
     el.scrollIntoView({block:"center",behavior:"smooth"});
     el.classList.add("knit-highlight");
     setTimeout(()=>el.classList.remove("knit-highlight"),4500);
@@ -187,7 +188,7 @@
   }
   window.addEventListener("message",e=>{
     if(e.origin===location.origin && e.source===frame.contentWindow && e.data?.step) {
-      if(!highlight(e.data.step)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+      if(!highlight(e.data.step,e.data.quote)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
     }
   });
   function renderHeader() {

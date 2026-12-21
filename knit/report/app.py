@@ -19,7 +19,7 @@ from knit.report.chat import answer, local_question, model_client, notebook_answ
 from knit.report import spend
 from knit.report import report_queue, model_options, bibliography
 from knit.report.llm import RemoteDisabled, load_env
-from knit.report.markup import reader_text
+from knit.report.cite import chat_text
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
 from knit.report.sidebar import History, USER, WORK_LABEL, label, session_for, setup_sidebar, tool_content
@@ -161,7 +161,7 @@ async def respond(store, session, ref, client, previous=None):
             await cl.Step(id=step_id, name="tool", type="tool").remove()
         await previous.remove()
         await cl.Message(content="", id=previous.forId).remove()
-    reply.content = reader_text(reply.content, store.source) + label(address)
+    reply.content = chat_text(reply.content, store) + label(address)
     await reply.send()
     await offer_regeneration(address, reply.id, steps)
     report_queue.schedule(store)
