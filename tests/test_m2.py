@@ -2,6 +2,7 @@
 """The reader sees only the report. Baseline and evidence must match the two journals."""
 import csv
 import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -47,6 +48,7 @@ class M2(unittest.IsolatedAsyncioTestCase):
         m1b.save(self.folder/"questions.json",dict(questions=[self.q]))
         self.rows = [dict(method=m, context_sha256=m2.digest(m2.transcript(self.messages)),
                           answers=dict(q1="Не знаю"), grades=dict(q1=self.grade), trace=m+"/1",
+                          judge_traces=[m+"/judge/1",m+"/judge/2"],
                           ms=1, cached_tokens=0, input_tokens=100, context_tokens=80, cost_rub=1,
                           judge_rub=.1, repeat=1) for m in m2.METHODS]
         with closing(Store(":memory:")) as store:
@@ -64,6 +66,63 @@ class M2(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(m2.StopRun):
             m2.baseline(self.folder,self.first,self.messages)
 
+    def test_partial_requires_ordered_prefix_and_same_inputs(self):
+        path = self.folder/"answers.json"
+        saved = json.loads(path.read_text())
+        def partial():
+            return m2.baseline(self.folder,self.first,self.messages,allow_partial_m1b=True)
+        path.unlink()
+        with self.assertRaises(m2.StopRun):
+            partial()
+        for n in range(2,len(m2.METHODS)+1):
+            m1b.save(path, dict(saved,results=self.rows[:n]))
+            self.assertEqual(partial()[2], self.rows[1])
+        for indices in ([], [0], [1], [1,0], [0,1,1], [0,1,3], [0,1,2,3,4,0]):
+            m1b.save(path, dict(saved,results=[self.rows[i] for i in indices]))
+            with self.subTest(indices=indices), self.assertRaises(m2.StopRun):
+                partial()
+        for change in (dict(prompts={}), dict(reader="other"), dict(judge="other"), dict(dataset_sha256="")):
+            m1b.save(path, dict(saved,results=self.rows[:2],**change))
+            with self.subTest(change=change), self.assertRaises(m2.StopRun):
+                partial()
+
+    def test_partial_needs_two_independent_grades_and_the_original_verdict(self):
+        path = self.folder/"answers.json"
+        saved = json.loads(path.read_text())
+        for change in (dict(judge_traces=["a"]), dict(judge_traces=["a","a"]), dict(repeat=2),
+                       dict(context_sha256=""), dict(answers={}), dict(answers={"q1":" "}),
+                       dict(grades={}), dict(grades={"q1":dict(self.grade,votes=self.grade["votes"][:1])}),
+                       dict(grades={"q1":dict(self.grade,verdict="correct")})):
+            m1b.save(path,dict(saved,results=[self.rows[0],dict(self.rows[1],**change)]))
+            with self.subTest(change=change), self.assertRaises(m2.StopRun):
+                m2.baseline(self.folder,self.first,self.messages,allow_partial_m1b=True)
+        # A disagreement is valid when the recorded result is the worse of the two.
+        original = self.grade["votes"][0]
+        other = dict(verdict="correct",error="none",missing="")
+        grade = dict(original, votes=[other,original], agree=False)
+        full = dict(self.rows[1], grades={"q1":grade})
+        m1b.save(path,dict(saved,results=[self.rows[0],full]))
+        self.assertEqual(m2.baseline(self.folder,self.first,self.messages,allow_partial_m1b=True)[2],full)
+
+    def test_pre_p21_journal_is_migrated_only_in_memory(self):
+        path = self.report.parent/"journal.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE reports")
+            db.execute("DROP INDEX threads_report")
+            db.execute("ALTER TABLE chat_threads DROP COLUMN report")
+            for name in ("report_versions","report_fragments"):
+                db.execute(f"ALTER TABLE {name} DROP COLUMN book")
+                db.execute(f"ALTER TABLE {name} RENAME COLUMN report_id TO book")
+        before = path.read_bytes()
+        text, note = m2.verified_report(self.dialog,self.report,self.messages,[self.q])
+        self.assertEqual(text,self.report.read_text())
+        self.assertIn("40 реплик",note)
+        self.assertEqual(path.read_bytes(),before)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE report_versions SET triggers='[]' WHERE number=2")
+        with self.assertRaisesRegex(m2.StopRun, "обе сессии"):
+            m2.verified_report(self.dialog,self.report,self.messages,[self.q])
+
     def test_reject_stale_report_and_unseen_quote(self):
         with self.assertRaises(m2.StopRun):
             m2.verified_report(self.dialog,self.report,self.messages,
@@ -79,6 +138,14 @@ class M2(unittest.IsolatedAsyncioTestCase):
               patch.object(m2, "OUT", self.out), patch.object(m2, "RUN", self.out),
               patch.object(m2, "tokenizer"), patch.object(m2, "OpenPilot", autospec=True) as pilot,
               patch.object(m2, "measured", return_value=dict(self.rows[1],method="report-only"))):
+            await m2.run(args)
+            client.assert_not_called()
+            path = self.folder/"answers.json"
+            saved = json.loads(path.read_text())
+            m1b.save(path, dict(saved,results=self.rows[:2]))
+            with self.assertRaises(m2.StopRun):
+                await m2.run(args)
+            args.allow_partial_m1b = True
             await m2.run(args)
             client.assert_not_called()
             args.max_rub = 100
