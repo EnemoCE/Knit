@@ -2,7 +2,7 @@
   const panel = document.createElement('aside');
   panel.id = "knit-panel";
   panel.hidden = true;
-  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
+  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-size" hidden></div><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
   const field = document.createElement("label");
   field.className="knit-wishes";
@@ -46,6 +46,7 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:12px 20px}
+    .knit-size {padding:10px 16px 0;font-size:13px;color:#565972}
     .knit-wishes {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
     .knit-wishes small {float:right;color:#6257c9;font-weight:400}
     .knit-wishes textarea {display:block;width:100%;margin-top:5px;border:1px solid #d6d5e0;
@@ -83,6 +84,9 @@
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
+    const size = panel.querySelector(".knit-size");
+    size.textContent = state.size || "";
+    size.hidden = !state.size;
     if(!dirty && document.activeElement!==wishes) wishes.value=state.wishes || "";
     const busy = state.rebuild.active || state.state==="running";
     const failed = !busy && (state.rebuild.error || state.skipped>0);

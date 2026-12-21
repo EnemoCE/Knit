@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal, spend
+from . import journal, spend, report_size
 from .markup import ADDRESS, canonical_body, escape_source, parse
 from .bibliography import heading
 from .versions import Report, Section, Versions
@@ -71,6 +71,10 @@ def inputs(store, report, triggers, threshold, preview=2000):
                 body = f"[{size(s.body)} токенов, начало] " + re.sub(r"<[^>]+>", "", s.body)[:160]
             parts.append(f"## [{s.id}] {s.title}\n{body}")
         rendered = "\n\n".join(parts)
+    current = report_size.measure(report, report_size.conversation(store.db, store.book, triggers=triggers))
+    if not report.sections:
+        current = report_size.Size(current.chat, 0, 0)
+    blocks.append(current.instruction())
     messages = [dict(role="system", content=PROMPT),
                 dict(role="user", content=rendered + "\n\n# Новый обмен\n" + "\n\n".join(blocks))]
     return messages, visible, sorted(refs)
@@ -293,7 +297,8 @@ def restore(store, draft, operation, base):
 
 
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
-               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes=""):
+               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes="",
+               before_request=None, network_retries=1):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -350,6 +355,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                 state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
             if resumed_from:
                 state["resumed_from"] = resumed_from
+            if before_request is not None:
+                before_request(messages, {"tools": TOOLS})
             remaining = seconds - (time.monotonic() - start)
             try:
                 text, calls, model = await asyncio.wait_for(
@@ -358,7 +365,7 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
             except RuntimeError as exc:
                 if (str(exc) not in {"APITimeoutError","APIConnectionError","ReadTimeout",
                                      "OpenAIConnectionError","TimeoutError","ConnectError"}
-                        or retries >= 1 or count == steps or time.monotonic()-start+2 >= seconds):
+                        or retries >= network_retries or count == steps or time.monotonic()-start+2 >= seconds):
                     raise
                 retries += 1
                 await asyncio.sleep(2)
