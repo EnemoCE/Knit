@@ -62,7 +62,16 @@ def _render(version, source, demo, chat_link=None):
                 if token.type == "link_open":
                     token.attrs = _link_attrs(token.attrGet("href"), citations)
         parts.append(f'<section id="{escape(section.id)}"><h2>{escape(citations.text(section.title))}</h2>')
-        parts.append(md.renderer.render(tokens, md.options, {}))
+        # Only a real top-level heading starts the final disclosure. A sample in
+        # a code fence or block quote must not split the surrounding Markdown.
+        split = next((i for i, t in enumerate(tokens) if t.type == "heading_open"
+                      and t.level == 0 and t.tag == "h3"
+                      and tokens[i+1].content.strip() == "Подробности"), None)
+        parts.append(md.renderer.render(tokens[:split], md.options, {}))
+        if split is not None:
+            parts.append('<details class="more"><summary>Подробности</summary>')
+            parts.append(md.renderer.render(tokens[split+3:], md.options, {}))
+            parts.append('</details>')
         parts.append("</section>")
     if citations.papers or citations.messages:
         parts.append(_sources(citations, chat_link))
@@ -102,8 +111,10 @@ def _sources(citations, chat_link):
             if link and (link.startswith("/") and not link.startswith("//") or http_url(link)):
                 back = (f' · <a href="{escape(link)}" target="_blank" rel="noopener noreferrer">'
                         'К сообщению в чате</a>')
+            quotes = citations.quotes.get(ref, [])
+            extra = "".join(f'<p>{escape(q)}</p>' for _, q in quotes if q not in text)
             parts.append(f'<li id="message-{n}" tabindex="-1"><strong>{escape(who)}</strong>{back}'
-                         f'<p>{escape(text)}</p></li>')
+                         f'<p>{escape(text)}</p>{extra}</li>')
         parts.append('</ol>')
     return "".join(parts) + "</div>"
 
@@ -192,7 +203,7 @@ nav [aria-current] b,#sources strong{color:#5045ca}
 #sources ol{list-style:none;padding:0;font-size:.9em}
 #sources li{padding:.8em 0;color:#62677d;scroll-margin-top:2em}
 #sources p{white-space:pre-wrap;margin:.2em 0;color:#34374b}
-#sources summary{cursor:pointer;color:#5045ca;font-weight:600;margin-top:.4em}
+#sources summary,.more summary{cursor:pointer;color:#5045ca;font-weight:600;margin-top:.4em}
 #sources details p{padding:.5em 1em;margin:.4em 0;border-left:3px solid #c6c1ff}
 #sources :target,.citation:target{background:#f2f1ff;outline:4px solid #f2f1ff}
 #sources .highlight{background:#fff5cb;border-color:#e0ac30}

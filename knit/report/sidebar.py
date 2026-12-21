@@ -15,6 +15,7 @@ from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
 from . import brand
+from .markup import reader_text
 from .store import Store
 from .token_count import token_label
 
@@ -135,6 +136,7 @@ class History(BaseDataLayer):
                 "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
             for ref, role, text in store.history(row[1]):
                 if role == "assistant":
+                    text = reader_text(text, store.source)
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book

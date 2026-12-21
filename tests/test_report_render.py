@@ -19,6 +19,31 @@ class Render(unittest.TestCase):
         self.session = self.store.new_session()
         self.versions = Versions(self.store)
 
+    def test_details_and_trailing_source_excerpts(self):
+        from knit.report.pdf import _print_html
+        quote = "The projection included three distinct populations."
+        question = "Какие клетки вошли в эту выборку?"
+        self.store.ask(self.session, question, [("paper.md", quote)])
+        body = (f'В выборке три группы. <src ref="d1">{quote}</src>\n\n'
+                f'Состав важен. <src ref="s1.1">{question}</src>\n\n'
+                '### Подробности\n\nМетод подсчёта.')
+        sample = Section("Пример", '~~~\n### Подробности\n~~~\n\n<src ref="d1">'+quote+'</src>')
+        report = Report("Тема", (Section("Обзор", body), sample))
+        v = self.versions.save(report, "one", "", ["s1.1"])
+        rendered = fragment_html(v, self.store.source)
+        main, rest = rendered.split("</section>", 1)
+        self.assertNotIn(quote, main)
+        self.assertNotIn(question, main)
+        self.assertIn('data-quote="quote-1"', main)
+        self.assertIn('<details class="more"><summary>Подробности</summary>', main)
+        self.assertIn('<details open class="more">', _print_html(main))
+        self.assertIn('Метод подсчёта.', main)
+        self.assertNotIn('class="more"', rest)
+        self.assertIn(quote, rest.split('id="sources"')[0])
+        self.assertIn(quote, rest.split('id="sources"')[1])
+        self.assertIn(question, rest)
+        self.assertIn(body, v.report.render())
+
     def test_fixture_table_and_links_to_exact_excerpts(self):
         path = Path(__file__).resolve().parents[1] / "eval/dialogs/render-fixture.json"
         fixture = json.loads(path.read_text(encoding="utf-8"))

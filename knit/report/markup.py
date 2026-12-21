@@ -208,18 +208,31 @@ def parse(body, source, *, citations=None):
         if not body.startswith("</src>", close.start()):
             raise ValueError("Вложенный или неверный тег src")
         content = body[start:close.start()]
+        pos = close.start() + len("</src>")
         if not any(ch.isalnum() for ch in content):
             raise ValueError("Пустой тег src или только знаки препинания")
         links = []
+        excerpt = None
         for ref in refs:
             if not re.fullmatch(ADDRESS, ref):
                 raise ValueError(f"Неверный адрес источника {ref}")
             text, _ = citations.source(ref)
             item = fragment(ref, text, quote)
             fragments.append(item)
-            links.append(citations.link(item, quote))
+            # Some old drafts append a verbatim excerpt after a complete claim.
+            # Keep authored claims, tables, standalone quotations and source offsets.
+            if citations.for_html and len(refs) == 1 and "\n" not in content and "|" not in content:
+                candidate = content.strip().strip('«»“”"')
+                if (len(candidate.split()) >= 5 and candidate in text
+                        and (not quote or quote == candidate)
+                        and re.search(r'[.!?][ \t]+$', body[:tag.start()])
+                        and re.match(r'[ \t]*(?:\n|$|<src\b)', body[pos:])):
+                    excerpt = candidate
+                    if ref.startswith("s"):
+                        citations.quotes.setdefault(ref, []).append((None, citations.text(excerpt)))
+            links.append(citations.link(item, quote or excerpt))
         block = "\n" in content or content.lstrip().startswith("|")
-        output.append(display(content.rstrip()) + ("\n\n" if block else " ") + "".join(links))
-        pos = close.start() + len("</src>")
+        claim = "" if excerpt else display(content.rstrip()) + ("\n\n" if block else " ")
+        output.append(claim + "".join(links))
     output.append(display(body[pos:]))
     return "".join(output), tuple(fragments)
