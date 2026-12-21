@@ -10,7 +10,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 function element() {
   const children = new Map();
   return {
-    value: "", classList: {toggle() {}}, append() {}, before() {}, after() {}, setAttribute() {},
+    value: "", style: {}, classList: {toggle() {}}, append(child) { if(child) child.isConnected = true; }, remove() { this.isConnected = false; }, before() {}, after() {}, setAttribute() {},
     removeAttribute(key) { delete this[key]; },
     querySelector(selector) {
       if (!children.has(selector)) children.set(selector, element());
@@ -79,7 +79,7 @@ function header() {
   const panel = node("knit-panel"), timing = node("knit-timing");
   node("knit-report").onclick();
   const wishes = nodes.find(n => n.className === "knit-wishes").querySelector("textarea");
-  return {calls, nav, alerts, location, advance, timing, wishes, document, frame: panel.querySelector("iframe"),
+  return {savedChat: node("knit-saved-chat"), calls, nav, alerts, location, advance, timing, wishes, document, frame: panel.querySelector("iframe"),
     status: panel.querySelector("header span"), stage: timing.querySelector("span"),
     elapsed: timing.querySelector("time"), hint: panel.querySelector("p"),
     retry: panel.querySelector("#knit-retry"), stop: panel.querySelector("#knit-stop")};
@@ -256,4 +256,19 @@ test("visibility change requests status once when the tab becomes visible", asyn
   assert.equal(h.calls.at(-1).opts.method, "GET");
   await h.calls.at(-1).respond(running("alpha", 7000));
   assert.equal(h.elapsed.textContent, "00:07");
+});
+
+test("stalled thread offers saved messages and removes the link on recovery", async () => {
+  const h = header();
+  await h.advance(6000);
+  assert.equal(h.savedChat.isConnected, false);
+  await h.advance(1000);
+  assert.equal(h.savedChat.href, "/knit/saved/one");
+  assert.equal(h.savedChat.isConnected, true);
+  h.location.pathname = "/thread/another";
+  await h.advance(1000);
+  assert.equal(h.savedChat.isConnected, false);
+  h.document.querySelector = s => s.includes("user_message") ? {} : null;
+  await h.advance(8000);
+  assert.equal(h.savedChat.isConnected, false);
 });
