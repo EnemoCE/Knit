@@ -30,6 +30,12 @@ def status(store, thread=None):
                            ORDER BY rowid DESC LIMIT 1""",
                            (store.book,)).fetchone()
     state = row[0] if row else "idle"
+    # The single local server owns every live editor task. A journal row can survive its process.
+    repeat = rebuild.status(store)
+    lock = queue._locks.get(store.book)
+    if state == "running" and not repeat["active"] and not (lock and lock.locked()):
+        state = "interrupted"
+        repeat["error"] = "Обновление прервалось. Нажмите «Обновить отчёт ещё раз»."
     failures = queue.failures(store, list(queue.pending(store))) if opts["enabled"] else {}
     skipped = sum(len(refs)//2 for refs in failures)
     available = not opts["enabled"] and opts["offer"]
@@ -41,7 +47,7 @@ def status(store, thread=None):
     else:
         row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
-                enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=rebuild.status(store), wishes=wishes.read(store),
+                enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=repeat, wishes=wishes.read(store),
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
                     for _,pair,_ in queue.pending(store))))
 
