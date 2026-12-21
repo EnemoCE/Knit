@@ -156,7 +156,11 @@ async def run(args, *, m2x3=False):
         if manifest.exists() and json.loads(manifest.read_text()) != meta:
             raise StopRun("Параметры изменились, проверьте manifest.json")
         manifest.write_text(json.dumps(meta, indent=2))
-        papers = EuropePMC()
+        if m2x3:
+            from .m2x3_papers import Papers
+            papers = Papers(folder)
+        else:
+            papers = EuropePMC()
         for n in range(1, args.exchanges+1):
             session = (n-1)//10 + 1
             if session not in store.sessions():
