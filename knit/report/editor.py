@@ -322,7 +322,8 @@ def _source_tail(store, draft, operation, triggers, base, repeat_base, messages,
     try:
         state, request, tools = map(json.loads,last[4:])
         if (state.get("report_id",store.book) != store.report_id or state["version"] != base
-                or state.get("repeat_of",base) != repeat_base or state.get("wishes","") != wishes
+                or state.get("repeat_of",base) != base or state.get("repeat_base",base) != repeat_base
+                or state.get("wishes","") != wishes
                 or tools != TOOLS or request[:len(messages)] != messages):
             return []
         # Never use the interrupted response. Only paired reads from the request

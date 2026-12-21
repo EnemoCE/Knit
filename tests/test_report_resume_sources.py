@@ -82,6 +82,18 @@ class ResumeSources(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.db.execute(
             "SELECT count(*) FROM tool_calls WHERE name='open_source'").fetchone()[0],3)
 
+    async def test_repeat_of_an_existing_publication_keeps_original_base(self):
+        self.fresh()
+        self.versions.save(Report("Доступная версия", ()), "first", "Готово", self.refs)
+        failed = Script([read("source","d1")], None)
+        with self.assertRaisesRegex(RuntimeError, "OpenAIConnectionError"):
+            await editor.edit(self.store, failed, self.refs, "repeat:0:1:failed",
+                              repeat_base=0, network_retries=0)
+        fixed = Script([write("Готово")], "Итог")
+        self.assertFalse(await self.repeat(fixed))
+        self.assertEqual(fixed.requests[0], failed.requests[-1])
+        self.assertEqual(self.versions.get().number, 2)
+
     async def test_partial_draft_or_changed_inputs_start_normally(self):
         for reason in ("write","wishes","model","version","source","pair","duplicate","truncated",
                        "validation","triggers","report","temperature"):
