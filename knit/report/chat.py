@@ -56,10 +56,12 @@ def notebook_answer(store, question):
     return "\n\n".join(lines)
 
 
-def request(store, session):
+def request(store, session, *, replace_ref=None):
     messages = [{"role": "system", "content": PROMPT}]
     local = False
     for ref, role, text in store.history(session):
+        if ref == replace_ref:
+            continue
         if role == "user":
             local = local_question(text) is not None
         if local:  # Neither local queries nor their files/results go to the provider.
@@ -72,9 +74,9 @@ def request(store, session):
 
 
 async def answer(store, session, user_ref, client, emit, *, papers=None, show=None,
-                 guard=None, max_tools=None, trace_id=None):
+                 guard=None, max_tools=None, trace_id=None, replace_ref=None):
     trace_id = trace_id or uuid4().hex
-    messages = request(store, session)
+    messages = request(store, session, replace_ref=replace_ref)
     model = client.model_name
     remaining = int(os.getenv("KNIT_MAX_TOOLS", "12")) if max_tools is None else max_tools
     if remaining < 0:
@@ -201,7 +203,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
             output = journal.pack(dict(content=reply, tool_calls=calls)) if calls else reply
             ref = store.finish(session, user_ref, model, messages, output, usage, elapsed, error,
                                ttft_ms=first, finish_reason=finish, meta=info, state_read=read,
-                               tools=params.get("tools"), visible_prefix=visible)
+                               tools=params.get("tools"), visible_prefix=visible, replace_ref=replace_ref)
         if error == "tool_limit" and not retried:
             retried = True
             visible += reply

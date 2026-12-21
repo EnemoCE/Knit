@@ -14,6 +14,18 @@ from . import journal, spend
 from knit.memory import Memory
 
 
+def preview(question):
+    text = " ".join(question.split())
+    return text[:47].rstrip() + "…" if len(text) > 48 else text or "Новый чат"
+
+
+class Exchange(list):
+    """Keep (ref, role, text) triples stable for existing report readers."""
+    replaced_by = None
+    replaces = None
+    status = "active"
+
+
 class Store:
     def __init__(self, path=None, book=None):
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
@@ -28,6 +40,14 @@ class Store:
             CREATE TABLE IF NOT EXISTS chat_sessions(
                 book TEXT, session INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(book, session));
+            CREATE TABLE IF NOT EXISTS chat_threads(
+                book TEXT, session INTEGER, id TEXT NOT NULL, title TEXT,
+                manual INTEGER DEFAULT 0, PRIMARY KEY(book,session), UNIQUE(book,id));
+            CREATE TABLE IF NOT EXISTS chat_feedback(
+                id TEXT PRIMARY KEY, book TEXT, step_id TEXT, value INTEGER, comment TEXT);
+            CREATE TABLE IF NOT EXISTS chat_replacements(
+                book TEXT, old_ref TEXT, new_ref TEXT, user_ref TEXT,
+                PRIMARY KEY(book,old_ref), UNIQUE(book,new_ref));
             CREATE TABLE IF NOT EXISTS chat_messages(
                 book TEXT, session INTEGER, num INTEGER, role TEXT, text TEXT,
                 ref TEXT GENERATED ALWAYS AS ('s' || session || '.' || num),
@@ -56,6 +76,9 @@ class Store:
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
         journal.migrate(self.db)
+        if self.db.execute("""SELECT 1 FROM chat_sessions s LEFT JOIN chat_threads t USING(book,session)
+                              WHERE s.book=? AND t.id IS NULL LIMIT 1""", (self.book,)).fetchone():
+            self.migrate_threads()
         self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
                         (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
@@ -67,7 +90,37 @@ class Store:
             "SELECT session FROM chat_sessions WHERE book=? ORDER BY session DESC",
             (self.book,))]
 
-    def new_session(self):
+    def migrate_threads(self):
+        # Also expose chats created before Chainlit thread IDs were recorded.
+        with self.db:
+            self.db.execute("""
+                INSERT OR IGNORE INTO chat_threads(book,session,id)
+                SELECT book,session,lower(hex(randomblob(16))) FROM chat_sessions s
+                WHERE book=? AND NOT EXISTS (SELECT 1 FROM chat_threads t
+                    WHERE t.book=s.book AND t.session=s.session)
+            """, (self.book,))
+
+    def threads(self):
+        rows = self.db.execute("""
+            SELECT t.id, t.session, t.title, max(m.created), substr(first.text,1,100)
+            FROM chat_sessions s JOIN chat_threads t USING(book,session)
+            JOIN chat_messages m USING(book,session)
+            JOIN chat_messages first ON first.book=s.book AND first.session=s.session AND first.num=1
+            WHERE s.book=? GROUP BY t.id ORDER BY max(m.rowid) DESC
+        """, (self.book,))
+        return [(uid, n, title or preview(question or ""), created)
+                for uid, n, title, created, question in rows]
+
+    def rename(self, thread_id, title, *, manual=True):
+        if not title.strip():
+            raise ValueError("Нужно название чата")
+        with self.db:
+            return self.db.execute("""
+                UPDATE chat_threads SET title=?, manual=?
+                WHERE book=? AND id=? AND (manual=0 OR ?)
+            """, (title.strip(), manual, self.book, thread_id, manual)).rowcount == 1
+
+    def new_session(self, thread_id=None):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             number = self.db.execute(
@@ -75,11 +128,15 @@ class Store:
                 (self.book,)).fetchone()[0]
             self.db.execute("INSERT INTO chat_sessions(book,session) VALUES(?,?)",
                             (self.book, number))
+            self.db.execute("INSERT INTO chat_threads(book,session,id) VALUES(?,?,?)",
+                            (self.book, number, thread_id or str(uuid4())))
             return number
 
     def history(self, session):
         return self.db.execute(
-            "SELECT ref,role,text FROM chat_messages WHERE book=? AND session=? ORDER BY num",
+            """SELECT ref,role,text FROM chat_messages m WHERE book=? AND session=?
+               AND NOT EXISTS(SELECT 1 FROM chat_replacements r
+                   WHERE r.book=m.book AND r.old_ref=m.ref) ORDER BY num""",
             (self.book, session)).fetchall()
 
     def _append(self, session, role, text):
@@ -146,11 +203,33 @@ class Store:
         if not row:
             raise ValueError(f"Источник {ref} не существует")
         session, num, role, text = row
-        start = num if role == "user" else num - 1
-        exchange = self.db.execute("""
-            SELECT ref,role,text FROM chat_messages WHERE book=? AND session=?
-            AND ((num=? AND role='user') OR (num=? AND role='assistant')) ORDER BY num
-        """, (self.book, session, start, start + 1)).fetchall()
+        # Multiple answers may point back to the same user message. A link to
+        # an old answer must preserve the original text, including for hashes.
+        if role == "user":
+            exchange = [(ref, role, text)]
+            following = self.db.execute("""
+                SELECT ref,role,text FROM chat_messages m WHERE book=? AND session=? AND num>?
+                AND NOT EXISTS(SELECT 1 FROM chat_replacements r
+                    WHERE r.book=m.book AND r.old_ref=m.ref) ORDER BY num LIMIT 1
+            """, (self.book, session, num)).fetchone()
+            if following and following[1] == "assistant":
+                exchange.append(following)
+        else:
+            exchange = self.db.execute("""
+                SELECT ref,role,text FROM chat_messages WHERE book=? AND session=?
+                AND role='user' AND num<? ORDER BY num DESC LIMIT 1
+            """, (self.book, session, num)).fetchall()
+            exchange.append((ref, role, text))
+        exchange = Exchange(exchange)
+        if exchange[-1][1] == "assistant":
+            address = exchange[-1][0]
+            prev = self.db.execute("SELECT old_ref FROM chat_replacements WHERE book=? AND new_ref=?",
+                                   (self.book, address)).fetchone()
+            exchange.replaces = prev[0] if prev else None
+            while row := self.db.execute("SELECT new_ref FROM chat_replacements WHERE book=? AND old_ref=?",
+                                         (self.book, address)).fetchone():
+                address = exchange.replaced_by = row[0]
+                exchange.status = "replaced"
         return text if body is None else body, exchange
 
     def paper(self, key):
@@ -203,13 +282,25 @@ class Store:
 
     def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,
                *, caller="chat", ttft_ms=None, finish_reason=None, meta=None,
-               state_read=None, tools=None, visible_prefix=""):
+               state_read=None, tools=None, replace_ref=None, state_written=None, visible_prefix=""):
         """Keep intermediate calls in the journal, only final answers in the transcript."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             ref = None
             if not error and caller == "chat" and finish_reason != "tool_calls":
+                if replace_ref:
+                    last = self.history(session)[-2:]
+                    if [(r, kind) for r, kind, _ in last] != [
+                            (user_ref, "user"), (replace_ref, "assistant")]:
+                        raise ValueError("Заменить можно только последний ответ")
                 ref = self._append(session, "assistant", visible_prefix + reply)
+                if replace_ref:
+                    self.db.execute("INSERT INTO chat_replacements VALUES(?,?,?,?)",
+                                    (self.book, replace_ref, ref, user_ref))
+            if ref:
+                state_written = {"message": ref}
+                if replace_ref:
+                    state_written["replaces"] = replace_ref
             if meta is None:
                 meta = journal.metadata(uuid4().hex, messages, temperature=None, max_tokens=None,
                                         started_ms=round(time.time()*1000) - elapsed_ms)
@@ -225,7 +316,7 @@ class Store:
                            error=error, user_ref=user_ref, reply_ref=ref, ttft_ms=ttft_ms,
                            finish_reason=finish_reason, kind=caller, outcome=outcome,
                            state_read=journal.pack(state_read or {}),
-                           state_written=journal.pack({"message": ref} if ref else {}),
+                           state_written=journal.pack(state_written or {}),
                            stage=os.getenv("KNIT_STAGE", "dev"),
                            cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
                            balance_rub=usage.get("balance") if isinstance(usage.get("balance"), (int, float)) else None,
