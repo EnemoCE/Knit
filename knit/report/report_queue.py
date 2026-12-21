@@ -10,6 +10,7 @@ from weakref import WeakValueDictionary
 from .chat import local_question, model_client
 from .editor import edit, setup
 from .store import Store
+from . import fact_options
 
 _locks = WeakValueDictionary()
 _tasks = set()
@@ -97,9 +98,11 @@ async def drain(store, client_factory=model_client, *, retry=False):
             previous = failed.get(tuple(triggers))
             try:
                 from . import wishes
-                await edit(store, client_factory(), triggers, uuid4().hex,
+                client = client_factory()
+                version = await edit(store, client, triggers, uuid4().hex,
                            wishes=wishes.combined(store),
                            resume=previous[1] if previous else None)
+                await fact_options.after_publish(store, client, version)
             except (RuntimeError, ValueError, TimeoutError, asyncio.TimeoutError):
                 if not previous or failures(store, rows).get(tuple(triggers), (0,))[0] <= previous[0]:
                     raise
@@ -121,3 +124,34 @@ def schedule(store, *, retry=False):
     task = asyncio.create_task(work(store.book))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+
+
+def update_decisions(store):
+    """Apply a human correction even when there is no new message. Keep the current report."""
+    async def work(book, path):
+        from . import ledger, wishes
+        from .model_options import choice
+        from .versions import Versions
+        async with _locks.setdefault(book, asyncio.Lock()):
+            with closing(Store(path, book)) as current:
+                last = Versions(current).get()
+                if not last or not last.triggers or not fact_options.enabled(current):
+                    return
+                if not ledger.changes(current, last.number):
+                    return
+                client = model_client(choice(current).editor)
+                version = await edit(current, client, list(last.triggers), "decision:" + uuid4().hex,
+                                     wishes=wishes.combined(current))
+                await fact_options.after_publish(current, client, version)
+
+    def done(task):
+        _tasks.discard(task)
+        if not task.cancelled() and task.exception():
+            logging.getLogger(__name__).warning("Решение сохранено, отчёт не обновлён (%s)",
+                                                type(task.exception()).__name__)
+
+    path = store.db.execute("PRAGMA database_list").fetchone()[2]
+    if path:
+        task = asyncio.create_task(work(store.book, path))
+        _tasks.add(task)
+        task.add_done_callback(done)

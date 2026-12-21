@@ -35,7 +35,7 @@ class Store:
             path.resolve() == Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve())
         self.book = book or os.getenv("KNIT_BOOK", "default")
         self.memory = Memory(path, self.book)
-        self.db = self.memory.db
+        self.db = sqlite3.connect(path, timeout=5)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS chat_sessions(
                 book TEXT, session INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -92,6 +92,7 @@ class Store:
                         (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
     def close(self):
+        self.db.close()
         self.memory.close()
 
     def sessions(self):

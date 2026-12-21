@@ -40,7 +40,13 @@ async def execute(store, source, user_ref, call, show, parent, model):
                      state_written={"server_tool_use": usage.get("server_tool_use")})
 
     try:
-        if name == "search":
+        if name == "facts":
+            from .. import fact_options, ledger
+            if not fact_options.enabled(store):
+                raise QueryError("Учёт фактов выключен.")
+            result = ledger.facts(store, args["subject"])
+            read["subject"] = args["subject"]
+        elif name == "search":
             result = await source.search(args["query"], args["source"], record=record)
             written["found"] = len(result)
             written["sources"] = sorted({hit["source"] for hit in result})

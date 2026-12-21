@@ -82,6 +82,8 @@ def thread(row):
 
 
 def tool_content(name, args, result, model=None):
+    if name == "facts":
+        return "Проверка фактов", args.get("subject", "")
     if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
         if name == "search":

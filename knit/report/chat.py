@@ -99,6 +99,12 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         read["enabled_sources"] = list(papers.names) if specs else []
         names = ", ".join(papers.names) if specs else "нет, поиск отключён"
         messages[0]["content"] = LIVE_PROMPT + "\n\nВключённые источники: " + names
+        from . import fact_options
+        if fact_options.enabled(store):
+            specs.append(dict(type="function", function=dict(name="facts", parameters=dict(
+                type="object", properties={"subject": {"type": "string"}}, required=["subject"],
+                additionalProperties=False))))
+            messages[0]["content"] += "\n" + (PROMPTS / "chat-facts.md").read_text(encoding="utf-8")
         if not specs:
             papers = None
     opened, visible, retried = 0, "", False
@@ -126,7 +132,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
         if not remaining:
             status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
-        elif not opened:
+        elif not opened and (not multi or papers.names):
             method = "open" if multi else "open_paper"
             status += f"Открой релевантные статьи через {method} по точным id из результатов."
         messages.append(dict(role="system", content=status))
