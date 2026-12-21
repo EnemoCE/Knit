@@ -1,0 +1,1393 @@
+{
+  "inputs": {
+    "m1b/answers.json": "fa3dcd95465774d0014c8e9a4fd21c461e32581e5d38d31d2f3b66f13efe9b81",
+    "m1b/questions.json": "f70a748248886785a92d5618f20e29ae4dd559224b098659e664d0d4fa536365",
+    "m1b/screen.json": "26ed453cc36b91f27ab3074c38672190f09c542fac70addc1ecb5267f44eabb7",
+    "m2/answers.json": "eef5929d8abf9cbfad46b5dea108875f14301cf08ef4ee7ca34b378420365767",
+    "m3/answers.json": "c3bea23db796467210bb4aaf058fe92b251aa93f318d5ca2b535659d47119396",
+    "m3/questions.json": "34836c63bff97d9b1b47d0254e86cd3ec1cbc3464a0cfe6a70a05956ab2edde1",
+    "m3/screen.json": "2dac2d3cd8cce01de9c1b89f8e47ef7b80d2f5a1d2b65614eb54cc7b4c50e18c"
+  },
+  "items": {
+    "Q01afea7d52": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q5",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q5",
+          "kept": true
+        }
+      ],
+      "question_id": "a96575cf8b15127f47648538906583bcf7dab4469f12c3e9f1914e3ed1234108",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.5"
+      ]
+    },
+    "Q0ade19f058": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q6",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q6",
+          "kept": true
+        }
+      ],
+      "question_id": "aa562b6a5830be7ea2907d6cd9aa32b4f4ccfecfd87574abdd6a6f83ecd6a9c9",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.6",
+        "s1.2"
+      ]
+    },
+    "Q0f23dcb0bc": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d4",
+          "kept": true
+        }
+      ],
+      "question_id": "ca1465b364e80d5ca6f709c5685ef0992b836fb0eebc1fec2692a1a332697824",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Q10c6a05494": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q11",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q11",
+          "kept": true
+        }
+      ],
+      "question_id": "ea78ae4d8ffa21e2bd6887e0a6bcabbbcfd60ed71801b77539bd60e7a9f392be",
+      "reviewer": 2,
+      "source_refs": []
+    },
+    "Q1145f09d5a": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q8",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q8",
+          "kept": true
+        }
+      ],
+      "question_id": "a9560d1152cead8222dedc5b7ee1ae11f33f0cd365343531a6dd01665fa97cdc",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.8",
+        "s1.8",
+        "s1.8"
+      ]
+    },
+    "Q1671343916": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a4",
+          "kept": true
+        }
+      ],
+      "question_id": "94bd508b4db8f514fb4149e9aede67d9bcefb1095dbda51f5f19e0338a07ec74",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.4"
+      ]
+    },
+    "Q171c72a2be": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d1",
+          "kept": true
+        }
+      ],
+      "question_id": "5dab17b22eae3fa8c69aac28ecbd87afab0cc38d8ad1ac99fd2a47ad4535d000",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Q1794907408": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q2",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q2",
+          "kept": true
+        }
+      ],
+      "question_id": "dc0e15b50670b755c3e0fc18a3fb695c8957675426e391558110e7adec8e8bf2",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.2"
+      ]
+    },
+    "Q17bb75d3be": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q16",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q16",
+          "kept": true
+        }
+      ],
+      "question_id": "d1c4838ce97a943fa762963a7a23cd73dfa7a24702ff5fe3ad84d2dffa0a650c",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.12",
+        "s1.10",
+        "s1.12"
+      ]
+    },
+    "Q197843323c": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d6",
+          "kept": true
+        }
+      ],
+      "question_id": "ac08f568e677a24cbcd85e65535aba345ea6e82c5ba61f21982670b48d98f986",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Q1cc79c5d07": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d5",
+          "kept": true
+        }
+      ],
+      "question_id": "18c792aef340843a8b9035196f0940b30eb2cf3be81f6f2b0be3b5c018c9bcd0",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2"
+      ]
+    },
+    "Q21a6916dee": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d7",
+          "kept": true
+        }
+      ],
+      "question_id": "59029e1473eb3304656dce640c8ce05418a3a565a165eb925ea46fb45c1fe72e",
+      "reviewer": 2,
+      "source_refs": []
+    },
+    "Q267ca0b5e9": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q12",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q12",
+          "kept": true
+        }
+      ],
+      "question_id": "7efcb8658753a436bb28c11da2cf321c5a2158a218c91217d9656e8458645b77",
+      "reviewer": 1,
+      "source_refs": []
+    },
+    "Q26c454d3c1": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d5",
+          "kept": true
+        }
+      ],
+      "question_id": "18c792aef340843a8b9035196f0940b30eb2cf3be81f6f2b0be3b5c018c9bcd0",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2"
+      ]
+    },
+    "Q26ecfc10f2": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a5",
+          "kept": true
+        }
+      ],
+      "question_id": "2986a124eb3d8a549752adbbaa3aa2b7216a092f33687beafb23fc4c4a8d8f65",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q333b660b88": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a1",
+          "kept": true
+        }
+      ],
+      "question_id": "639499b6cd097e0e353cf2825b4dc0efb384da810e2f9861b48dba4b0a9dd772",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.2"
+      ]
+    },
+    "Q3689c6ed44": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q19",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q19",
+          "kept": true
+        }
+      ],
+      "question_id": "d7d1872ee7d4b66400365cfa369e43abe56f17c58eb4326f587e6457ffe62a5d",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.18",
+        "s1.18",
+        "s1.18"
+      ]
+    },
+    "Q3870b7ffda": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q10",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q10",
+          "kept": true
+        }
+      ],
+      "question_id": "456a1a4168dd5585e7a1cb0ba47b9c26fa06b33104aae84930c146598d3b4638",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4"
+      ]
+    },
+    "Q3a89088e58": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a7",
+          "kept": true
+        }
+      ],
+      "question_id": "af8d58bb2fc42793faa0f985ba5920e2b93826b5182be81eb44927e5090fbdae",
+      "reviewer": 1,
+      "source_refs": []
+    },
+    "Q3c4a4bc870": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a6",
+          "kept": true
+        }
+      ],
+      "question_id": "d07b67a25a54e6e62cd6470525e8335304028d5991de8e14d7f1a8c50bdb2a0d",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Q3dade04ae2": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q12",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q12",
+          "kept": true
+        }
+      ],
+      "question_id": "7efcb8658753a436bb28c11da2cf321c5a2158a218c91217d9656e8458645b77",
+      "reviewer": 2,
+      "source_refs": []
+    },
+    "Q48a9aa34f6": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d2",
+          "kept": true
+        }
+      ],
+      "question_id": "41ca9b83d618c3932330181f6d393b4820ef67e6238f10328ad364b410b88f6c",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Q4f66c932d5": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r1",
+          "kept": true
+        }
+      ],
+      "question_id": "d5ffee3d1be4dc846abf0b4cae038c7ecd928bda733a48dfb5c7fb7bf459a0f0",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Q5250b1a5b8": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q11",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q11",
+          "kept": true
+        }
+      ],
+      "question_id": "ea78ae4d8ffa21e2bd6887e0a6bcabbbcfd60ed71801b77539bd60e7a9f392be",
+      "reviewer": 1,
+      "source_refs": []
+    },
+    "Q53946f98e4": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d4",
+          "kept": true
+        }
+      ],
+      "question_id": "ca1465b364e80d5ca6f709c5685ef0992b836fb0eebc1fec2692a1a332697824",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Q54f22dc73c": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r6",
+          "kept": true
+        }
+      ],
+      "question_id": "5e0c6bd0d3edf5e9748a5b3ca4b71f031840094e19579f858c46b0ef8deacf4a",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Q552b450991": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q7",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q7",
+          "kept": true
+        }
+      ],
+      "question_id": "4a6cd280791b952e44b58103599f54321315afeb604c1d6b724ce92d7387a473",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q5617c58e5f": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r7",
+          "kept": true
+        }
+      ],
+      "question_id": "962acddf7603b4f14cb6a5d1f4adc867dc7965ccb265f2179e89d8f0c4aadf22",
+      "reviewer": 1,
+      "source_refs": []
+    },
+    "Q583a4b2952": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q18",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q18",
+          "kept": true
+        }
+      ],
+      "question_id": "eb6b04c0eaf817c9692ab46ef251424125cd935166e8d2c1649742172125b72d",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.14",
+        "s1.16",
+        "s1.16"
+      ]
+    },
+    "Q5883b238ef": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q7",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q7",
+          "kept": true
+        }
+      ],
+      "question_id": "4a6cd280791b952e44b58103599f54321315afeb604c1d6b724ce92d7387a473",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q5a141c2af9": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a5",
+          "kept": true
+        }
+      ],
+      "question_id": "2986a124eb3d8a549752adbbaa3aa2b7216a092f33687beafb23fc4c4a8d8f65",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q5d8dc40696": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q1",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q1",
+          "kept": true
+        }
+      ],
+      "question_id": "51518c63230274085fd9aa3b2bfe3d30af2d7be62999f1a59a8a5f1ccadcf7dd",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.4"
+      ]
+    },
+    "Q5e6f9231fa": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q10",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q10",
+          "kept": true
+        }
+      ],
+      "question_id": "456a1a4168dd5585e7a1cb0ba47b9c26fa06b33104aae84930c146598d3b4638",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4"
+      ]
+    },
+    "Q6dcee9cde4": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a7",
+          "kept": true
+        }
+      ],
+      "question_id": "af8d58bb2fc42793faa0f985ba5920e2b93826b5182be81eb44927e5090fbdae",
+      "reviewer": 2,
+      "source_refs": []
+    },
+    "Q6ddb842cca": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d7",
+          "kept": true
+        }
+      ],
+      "question_id": "59029e1473eb3304656dce640c8ce05418a3a565a165eb925ea46fb45c1fe72e",
+      "reviewer": 1,
+      "source_refs": []
+    },
+    "Q6f20edc33f": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a3",
+          "kept": true
+        }
+      ],
+      "question_id": "45ed126cb46f6c9e8c6610b6601d189c8d8d33fb190fa09f2ef4a96f49cb2c48",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Q7054ef151f": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r5",
+          "kept": true
+        }
+      ],
+      "question_id": "3ecb188b379ed5ebc57a0e99c10e789dec736804114e4dfc6a211928556489e8",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2"
+      ]
+    },
+    "Q76051b644c": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r3",
+          "kept": true
+        }
+      ],
+      "question_id": "bd36e2f0767ad3c590cd3c359d67a5ef0d138b9e0edbb31eb52887a876ccf749",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Q77a03309c1": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r5",
+          "kept": true
+        }
+      ],
+      "question_id": "3ecb188b379ed5ebc57a0e99c10e789dec736804114e4dfc6a211928556489e8",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2"
+      ]
+    },
+    "Q78b7ecd42e": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r4",
+          "kept": true
+        }
+      ],
+      "question_id": "a178733ad27da92dd5eccdfbf60583e8d08633762d59c4ae4dfde4440f3055db",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q7e934b5ba5": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q13",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q13",
+          "kept": true
+        }
+      ],
+      "question_id": "999ecc29876b084b2c7673fab2b1ab1dcdd14405a0f802d44e0153924fee462a",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.10"
+      ]
+    },
+    "Q878b3e2560": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q15",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q15",
+          "kept": true
+        }
+      ],
+      "question_id": "80df5c118221f0278e5b84cec6daabf4ece7019db4125eec208e8ae75474be4a",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.12",
+        "s1.12"
+      ]
+    },
+    "Q8c729a2766": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r4",
+          "kept": true
+        }
+      ],
+      "question_id": "a178733ad27da92dd5eccdfbf60583e8d08633762d59c4ae4dfde4440f3055db",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.6",
+        "s1.6"
+      ]
+    },
+    "Q8ea9edde45": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q14",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q14",
+          "kept": true
+        }
+      ],
+      "question_id": "1228ca8d9e7bdc49bafbefd1637fff230c86c6430d8dc0ab67313b69ab7f2b5a",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.10",
+        "s1.10"
+      ]
+    },
+    "Q911f6dc679": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q15",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q15",
+          "kept": true
+        }
+      ],
+      "question_id": "80df5c118221f0278e5b84cec6daabf4ece7019db4125eec208e8ae75474be4a",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.12",
+        "s1.12"
+      ]
+    },
+    "Q94285fadd4": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a1",
+          "kept": true
+        }
+      ],
+      "question_id": "639499b6cd097e0e353cf2825b4dc0efb384da810e2f9861b48dba4b0a9dd772",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.2"
+      ]
+    },
+    "Q96f5080cf7": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q4",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q4",
+          "kept": true
+        }
+      ],
+      "question_id": "d038123672767eb1e6f316008f8f1c2f2790e9823745e5cd53e490274f5b1e37",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Q997960c335": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q19",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q19",
+          "kept": true
+        }
+      ],
+      "question_id": "d7d1872ee7d4b66400365cfa369e43abe56f17c58eb4326f587e6457ffe62a5d",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.18",
+        "s1.18",
+        "s1.18"
+      ]
+    },
+    "Q9b0e9f47b5": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a2",
+          "kept": true
+        }
+      ],
+      "question_id": "0612c240b78fa6d1da0949962d7e72daf0c7ccf4e326a60a414007f83fd4076d",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2"
+      ]
+    },
+    "Q9b40e25eee": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r2",
+          "kept": true
+        }
+      ],
+      "question_id": "ab1d917afd5a1bb390db7b396a05afc0f8ba35ee2c3e15eaba04b9f8854a8538",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Q9c0a7eb561": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r6",
+          "kept": true
+        }
+      ],
+      "question_id": "5e0c6bd0d3edf5e9748a5b3ca4b71f031840094e19579f858c46b0ef8deacf4a",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Q9c64810229": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q3",
+          "kept": false
+        }
+      ],
+      "question_id": "b4a22a49326a2cf4580ef2cfa9f351591adf839553f52f3cc71b790687542f49",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.2"
+      ]
+    },
+    "Qa8b45264e9": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d6",
+          "kept": true
+        }
+      ],
+      "question_id": "ac08f568e677a24cbcd85e65535aba345ea6e82c5ba61f21982670b48d98f986",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Qaeaaa45b31": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q5",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q5",
+          "kept": true
+        }
+      ],
+      "question_id": "a96575cf8b15127f47648538906583bcf7dab4469f12c3e9f1914e3ed1234108",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.5"
+      ]
+    },
+    "Qafd0151af1": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q1",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q1",
+          "kept": true
+        }
+      ],
+      "question_id": "51518c63230274085fd9aa3b2bfe3d30af2d7be62999f1a59a8a5f1ccadcf7dd",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.4"
+      ]
+    },
+    "Qb42352de5b": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q14",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q14",
+          "kept": true
+        }
+      ],
+      "question_id": "1228ca8d9e7bdc49bafbefd1637fff230c86c6430d8dc0ab67313b69ab7f2b5a",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.10",
+        "s1.10"
+      ]
+    },
+    "Qb51e998f6e": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a6",
+          "kept": true
+        }
+      ],
+      "question_id": "d07b67a25a54e6e62cd6470525e8335304028d5991de8e14d7f1a8c50bdb2a0d",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Qbeede9cf63": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q6",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q6",
+          "kept": true
+        }
+      ],
+      "question_id": "aa562b6a5830be7ea2907d6cd9aa32b4f4ccfecfd87574abdd6a6f83ecd6a9c9",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.6",
+        "s1.2"
+      ]
+    },
+    "Qc4e8142d78": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q13",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q13",
+          "kept": true
+        }
+      ],
+      "question_id": "999ecc29876b084b2c7673fab2b1ab1dcdd14405a0f802d44e0153924fee462a",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.10"
+      ]
+    },
+    "Qc7b6513ba8": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d2",
+          "kept": true
+        }
+      ],
+      "question_id": "41ca9b83d618c3932330181f6d393b4820ef67e6238f10328ad364b410b88f6c",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Qc860ac6f02": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q18",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q18",
+          "kept": true
+        }
+      ],
+      "question_id": "eb6b04c0eaf817c9692ab46ef251424125cd935166e8d2c1649742172125b72d",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.14",
+        "s1.16",
+        "s1.16"
+      ]
+    },
+    "Qc9f1906465": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r1",
+          "kept": true
+        }
+      ],
+      "question_id": "d5ffee3d1be4dc846abf0b4cae038c7ecd928bda733a48dfb5c7fb7bf459a0f0",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Qca26fe8f1f": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a3",
+          "kept": true
+        }
+      ],
+      "question_id": "45ed126cb46f6c9e8c6610b6601d189c8d8d33fb190fa09f2ef4a96f49cb2c48",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Qcd6d7ed121": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q8",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q8",
+          "kept": true
+        }
+      ],
+      "question_id": "a9560d1152cead8222dedc5b7ee1ae11f33f0cd365343531a6dd01665fa97cdc",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.8",
+        "s1.8",
+        "s1.8"
+      ]
+    },
+    "Qcdeb3feeea": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q16",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q16",
+          "kept": true
+        }
+      ],
+      "question_id": "d1c4838ce97a943fa762963a7a23cd73dfa7a24702ff5fe3ad84d2dffa0a650c",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.12",
+        "s1.10",
+        "s1.12"
+      ]
+    },
+    "Qd4a9b86fcf": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d3",
+          "kept": true
+        }
+      ],
+      "question_id": "1a910431fd579e377cf41b7327d7be2ff63d597acc3002c44c2b68fbd04fe0f7",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Qd71c2c0c5e": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q4",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q4",
+          "kept": true
+        }
+      ],
+      "question_id": "d038123672767eb1e6f316008f8f1c2f2790e9823745e5cd53e490274f5b1e37",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Qd98319a204": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r7",
+          "kept": true
+        }
+      ],
+      "question_id": "962acddf7603b4f14cb6a5d1f4adc867dc7965ccb265f2179e89d8f0c4aadf22",
+      "reviewer": 2,
+      "source_refs": []
+    },
+    "Qdb32e9b031": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a4",
+          "kept": true
+        }
+      ],
+      "question_id": "94bd508b4db8f514fb4149e9aede67d9bcefb1095dbda51f5f19e0338a07ec74",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.4",
+        "s1.4"
+      ]
+    },
+    "Qdb595d247f": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d1",
+          "kept": true
+        }
+      ],
+      "question_id": "5dab17b22eae3fa8c69aac28ecbd87afab0cc38d8ad1ac99fd2a47ad4535d000",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2",
+        "s1.6"
+      ]
+    },
+    "Qdd1d1b6f60": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r2",
+          "kept": true
+        }
+      ],
+      "question_id": "ab1d917afd5a1bb390db7b396a05afc0f8ba35ee2c3e15eaba04b9f8854a8538",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Qe1e01eeafd": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q3",
+          "kept": false
+        }
+      ],
+      "question_id": "b4a22a49326a2cf4580ef2cfa9f351591adf839553f52f3cc71b790687542f49",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.2"
+      ]
+    },
+    "Qeadc091169": {
+      "origin": [
+        {
+          "case": "reversal",
+          "dataset": "m3",
+          "id": "r3",
+          "kept": true
+        }
+      ],
+      "question_id": "bd36e2f0767ad3c590cd3c359d67a5ef0d138b9e0edbb31eb52887a876ccf749",
+      "reviewer": 2,
+      "source_refs": [
+        "s1.2",
+        "s1.4"
+      ]
+    },
+    "Qec7f0e541f": {
+      "origin": [
+        {
+          "case": "dispute",
+          "dataset": "m3",
+          "id": "d3",
+          "kept": true
+        }
+      ],
+      "question_id": "1a910431fd579e377cf41b7327d7be2ff63d597acc3002c44c2b68fbd04fe0f7",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.4",
+        "s1.6"
+      ]
+    },
+    "Qefadad54cf": {
+      "origin": [
+        {
+          "case": "1",
+          "dataset": "m1b",
+          "id": "q2",
+          "kept": true
+        },
+        {
+          "case": "1",
+          "dataset": "m2",
+          "id": "q2",
+          "kept": true
+        }
+      ],
+      "question_id": "dc0e15b50670b755c3e0fc18a3fb695c8957675426e391558110e7adec8e8bf2",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.4",
+        "s1.2"
+      ]
+    },
+    "Qf6d5f0b329": {
+      "origin": [
+        {
+          "case": "accumulation",
+          "dataset": "m3",
+          "id": "a2",
+          "kept": true
+        }
+      ],
+      "question_id": "0612c240b78fa6d1da0949962d7e72daf0c7ccf4e326a60a414007f83fd4076d",
+      "reviewer": 1,
+      "source_refs": [
+        "s1.2"
+      ]
+    }
+  }
+}
