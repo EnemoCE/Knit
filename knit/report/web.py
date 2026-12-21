@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings
+from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings, reports
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -23,16 +23,23 @@ _printing = asyncio.Semaphore(1)
 
 
 def status(store, thread=None):
+    if thread is not None:
+        target = reports.for_thread(store,thread)
+        if not target:
+            return dict(book="", report_id=None, reports=reports.list_reports(store), version=None, enabled=False,
+                        suggest=False, state="idle", skipped=0, size="", findings=[], wishes="",
+                        rebuild=dict(active=False, error="", available=False))
+        reports.select(store,target)
     opts = queue.preferences(store)
     Versions(store)
-    latest = store.db.execute("SELECT max(number) FROM report_versions WHERE book=?", (store.book,)).fetchone()[0]
-    row = store.db.execute("""SELECT outcome FROM editor_runs WHERE book=?
+    latest = store.db.execute("SELECT max(number) FROM report_versions WHERE report_id=?", (store.report_id,)).fetchone()[0]
+    row = store.db.execute("""SELECT outcome FROM editor_runs WHERE report_id=?
                            ORDER BY rowid DESC LIMIT 1""",
-                           (store.book,)).fetchone()
+                           (store.report_id,)).fetchone()
     state = row[0] if row else "idle"
     # The single local server owns every live editor task. A journal row can survive its process.
     repeat = rebuild.status(store)
-    lock = queue._locks.get(store.book)
+    lock = queue._locks.get(queue.lock_key(store))
     if state == "running" and not repeat["active"] and not (lock and lock.locked()):
         state = "interrupted"
         repeat["error"] = "Обновление прервалось. Нажмите «Обновить отчёт ещё раз»."
@@ -46,8 +53,9 @@ def status(store, thread=None):
         available = available and bool(row)
     else:
         row = None
-    return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
-                size=report_size.saved(store.db, store.book, latest).label() if latest else "",
+    return dict(book=quote(store.report_id, safe=""), version=latest, state=state, skipped=skipped,
+                report_id=store.report_id, reports=reports.list_reports(store),
+                size=report_size.saved(store.db, store.book, latest, report_id=store.report_id).label() if latest else "",
                 findings=findings.pending(store, latest),
                 enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=repeat, wishes=wishes.read(store),
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
@@ -139,13 +147,37 @@ def install(app):
         return HTMLResponse(card(totals),headers={"Cache-Control":"no-store"})
 
     @routes.get("/knit/status")
-    async def current(thread: str = ""):
+    async def current(thread: str | None = None, report_id: str | None = None):
         with closing(Store()) as store:
+            if report_id is not None:
+                try:
+                    reports.select(store,report_id)
+                except ValueError:
+                    raise HTTPException(404) from None
             return status(store,thread)
 
     @routes.post("/knit/{action}")
-    async def control(request: Request, action: str, thread: str = ""):
+    async def control(request: Request, action: str, thread: str | None = None, report_id: str | None = None):
         with closing(Store()) as store:
+            if report_id and report_id != reports.for_thread(store,thread):
+                raise HTTPException(409, "Отчёт чата изменился. Обновите панель.")
+            if action == "bind" or (action == "start" and thread is not None):
+                try:
+                    data = await request.json() if action == "bind" else {}
+                    target = data["report_id"] if action == "bind" else reports.for_thread(store,thread)
+                    count = reports.bind(store,thread,target,data.get("confirmed"))
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise HTTPException(409, str(exc)) from None
+                if count:
+                    return {"count":count}
+                if store.report_id:
+                    queue.schedule(store)
+                return status(store,thread)
+            if thread is not None and action != "dismiss":
+                try:
+                    reports.select(store,reports.for_thread(store,thread))
+                except ValueError:
+                    raise HTTPException(404) from None
             if action in ("wishes", "repeat"):
                 raw = await request.body()
                 if raw or action == "wishes":
@@ -181,20 +213,30 @@ def install(app):
             return status(store,thread)
 
     @routes.get("/knit/source")
-    async def source(anchor: str):
+    async def source(anchor: str, report_id: str | None = None):
         with closing(Store()) as store:
-            return excerpt(Versions(store),anchor)
+            if report_id is None and ":" in anchor:
+                Versions(store)
+                row = store.db.execute("""SELECT f.report_id FROM report_fragments f JOIN reports r
+                    ON r.id=f.report_id WHERE r.owner=? AND archived=0 AND
+                    (ref || ':' || offset || ':' || length)=? LIMIT 1""",
+                    (store.book,anchor.removeprefix("#"))).fetchone()
+                if not row:
+                    raise HTTPException(404)
+                report_id = row[0]
+            try:
+                return excerpt(Versions(store,report_id),anchor)
+            except ValueError:
+                raise HTTPException(404) from None
 
     @routes.get("/report/{book}")
     @routes.get("/report/{book}/{number:int}")
     async def show(book: str, number: int | None = None, version: int | None = None,
                    format: str = "html", panel: bool = False):
         with closing(Store()) as store:
-            if book != store.book:
-                raise HTTPException(404)
-            versions = Versions(store)
             selected = version if version is not None else number
             try:
+                versions = Versions(store,book)
                 item = versions.get(selected)
             except ValueError:
                 raise HTTPException(404) from None

@@ -119,7 +119,7 @@ def _update(store, run, calls, tools):
     # T2's own ID allocation and quote checking, not the saved snapshot.
     with store.db:
         for table in ("report_versions", "report_fragments"):
-            store.db.execute(f"DELETE FROM {table} WHERE book=? AND number>?", (store.book, base))
+            store.db.execute(f"DELETE FROM {table} WHERE report_id=? AND number>?", (store.report_id, base))
     snapshot = draft.snapshot()
     if "repeat_base" in state:
         valid = {s.id for s in versions.get(base).report.sections} if base else set()
@@ -143,7 +143,12 @@ def replay(trace_id, path="runs/knit.sqlite", book=None):
         replies, tools = _responses(db, calls)
         runs = []
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='editor_runs'").fetchone():
-            runs = list(db.execute("""SELECT * FROM editor_runs WHERE trace_id=? AND book=?
+            if "report_id" in {r[1] for r in db.execute("PRAGMA table_info(editor_runs)")}:
+                runs = list(db.execute("""SELECT * FROM editor_runs WHERE trace_id=? AND
+                         (report_id=? OR report_id IN (SELECT id FROM reports WHERE owner=?))
+                         ORDER BY rowid DESC""", (trace_id, book, book)))
+            else:
+                runs = list(db.execute("""SELECT * FROM editor_runs WHERE trace_id=? AND book=?
                                       ORDER BY rowid DESC""", (trace_id, book)))
         if any(r["outcome"] == "running" for r in runs):
             raise RuntimeError("Обновление отчёта ещё не завершено. Повторите после сохранения результата.")
@@ -152,6 +157,7 @@ def replay(trace_id, path="runs/knit.sqlite", book=None):
             with closing(Store(":memory:", book)) as store:
                 db.backup(store.db)
                 for run in runs:
+                    store.report_id = run["report_id"] if "report_id" in run.keys() else book
                     steps = [c for c in calls if c["caller"] == "editor" and c["parent_id"] == run["operation"]]
                     _update(store, run, steps, tools)
         if not runs and not replies:

@@ -72,7 +72,7 @@ def inputs(store, report, triggers, threshold, preview=2000):
                 body = f"[{size(s.body)} токенов, начало] " + re.sub(r"<[^>]+>", "", s.body)[:160]
             parts.append(f"## [{s.id}] {s.title}\n{body}")
         rendered = "\n\n".join(parts)
-    current = report_size.measure(report, report_size.conversation(store.db, store.book, triggers=triggers))
+    current = report_size.measure(report, report_size.conversation(store.db, store.book, triggers=triggers, report_id=store.report_id))
     if not report.sections:
         current = report_size.Size(current.chat, 0, 0)
     blocks.append(current.instruction())
@@ -264,9 +264,9 @@ async def step(store, client, messages, info, state, ref):
 
 def setup(store):
     store.db.execute("""CREATE TABLE IF NOT EXISTS editor_runs(
-        book TEXT, operation TEXT, triggers TEXT, outcome TEXT, summary TEXT, trace_id TEXT,
+        report_id TEXT, book TEXT AS (report_id) VIRTUAL, operation TEXT, triggers TEXT, outcome TEXT, summary TEXT, trace_id TEXT,
         steps INTEGER DEFAULT 0, cost_rub REAL DEFAULT 0, elapsed_ms INTEGER DEFAULT 0,
-        version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(book, operation))""")
+        version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(report_id, operation))""")
 
 
 def restore(store, draft, operation, base):
@@ -307,8 +307,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
-    key = book, operation
-    old = db.execute("SELECT triggers,version,outcome FROM editor_runs WHERE book=? AND operation=?", key).fetchone()
+    key = store.report_id, operation
+    old = db.execute("SELECT triggers,version,outcome FROM editor_runs WHERE report_id=? AND operation=?", key).fetchone()
     if old:
         if old[0] != journal.pack(triggers):
             raise ValueError("Другие реплики для той же операции")
@@ -320,14 +320,14 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                         (book, triggers[-1])).fetchone()
     trace, origin = parent or (uuid4().hex, None)
     with db:
-        db.execute("""INSERT INTO editor_runs(book,operation,triggers,outcome,trace_id)
+        db.execute("""INSERT INTO editor_runs(report_id,operation,triggers,outcome,trace_id)
                       VALUES(?,?,?,'running',?)""", (*key, journal.pack(triggers), trace))
     start = time.monotonic()
     elapsed = lambda: round((time.monotonic()-start)*1000)
     outcome, summary, version, count = "error", "", None, 0
     def cost():
         return db.execute("""SELECT coalesce(sum(cost_rub),0) FROM model_calls
-                             WHERE book=? AND caller='editor' AND parent_id=?""", key).fetchone()[0]
+                             WHERE book=? AND caller='editor' AND parent_id=?""", (book,operation)).fetchone()[0]
     try:
         previous = versions.get()
         base = previous.number if previous else 0
@@ -344,8 +344,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         draft = Draft(versions, report, visible)
         resumed_from = None
         if resume:
-            old_inputs = db.execute("SELECT triggers FROM editor_runs WHERE book=? AND operation=?",
-                                    (book,resume)).fetchone()
+            old_inputs = db.execute("SELECT triggers FROM editor_runs WHERE report_id=? AND operation=?",
+                                    (store.report_id,resume)).fetchone()
             if old_inputs and old_inputs[0] == journal.pack(triggers) and restore(store,draft,resume,base):
                 resumed_from = resume
                 snapshot = Report(draft.title,tuple(draft.sections))
@@ -356,7 +356,7 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
             info = journal.metadata(trace, messages, temperature=client.temperature,
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
-            state = dict(version=base, sections=sorted(visible), sources=sources,
+            state = dict(report_id=store.report_id, version=base, sections=sorted(visible), sources=sources,
                          history_messages=len(triggers), chat_span=origin,
                          initial_title=report.title, include_findings=include_findings)
             if wishes:
@@ -448,5 +448,5 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
     finally:
         with db:
             db.execute("""UPDATE editor_runs SET outcome=?,summary=?,steps=?,cost_rub=?,elapsed_ms=?,version=?
-                          WHERE book=? AND operation=?""",
+                          WHERE report_id=? AND operation=?""",
                        (outcome, summary, count, cost(), elapsed(), version.number if version else None, *key))

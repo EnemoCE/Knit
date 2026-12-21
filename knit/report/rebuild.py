@@ -3,10 +3,9 @@
 import asyncio
 import json
 from dataclasses import dataclass
-from weakref import ref as weakref
 from uuid import uuid4
 
-from . import editor, model_options, report_queue, wishes
+from . import editor, model_options, report_queue, reports, wishes
 from .chat import model_client
 from .store import Store
 from .versions import Versions
@@ -21,8 +20,7 @@ class _Job:
 
 
 def _key(store):
-    path = store.db.execute("PRAGMA database_list").fetchone()[2]
-    return path or weakref(store), store.book
+    return report_queue.lock_key(store)
 
 
 def target(store):
@@ -30,7 +28,7 @@ def target(store):
     v = Versions(store).get()
     latest = v.number if v else 0
     last = store.db.execute("""SELECT operation,triggers,outcome FROM editor_runs
-        WHERE book=? ORDER BY rowid DESC LIMIT 1""",(store.book,)).fetchone()
+        WHERE report_id=? ORDER BY rowid DESC LIMIT 1""",(store.report_id,)).fetchone()
     if last and last[2] != "ok":
         operation, refs = last[0], json.loads(last[1])
         base = latest
@@ -46,21 +44,22 @@ def target(store):
 def status(store):
     job = _jobs.get(_key(store))
     return dict(active=bool(job and job.task), error=job.error if job else "",
-                available=bool(store.db.execute("""SELECT 1 FROM editor_runs WHERE book=?
-                        UNION ALL SELECT 1 FROM report_versions WHERE book=? LIMIT 1""",
-                        (store.book,store.book)).fetchone()))
+                available=bool(store.db.execute("""SELECT 1 FROM editor_runs WHERE report_id=?
+                        UNION ALL SELECT 1 FROM report_versions WHERE report_id=? LIMIT 1""",
+                        (store.report_id,store.report_id)).fetchone()))
 
 
 def start(store):
     key = _key(store)
-    lock = report_queue._locks.setdefault(store.book, asyncio.Lock())
+    lock = report_queue._locks.setdefault(key, asyncio.Lock())
     if lock.locked() or (key in _jobs and _jobs[key].task):
         raise RuntimeError("Редактор уже работает")
     update = target(store)
     if not update:
         raise ValueError("Нет обновления для повтора")
-    path, book = key
-    background = Store(path, book) if isinstance(path, str) else store
+    path, report_id = key
+    background = Store(path, store.book) if isinstance(path, str) else store
+    reports.select(background, report_id)
     job = _Job()
 
     def finished(task):

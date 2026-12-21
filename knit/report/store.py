@@ -40,6 +40,7 @@ class Store:
             personal or Path("runs").resolve() in path.resolve().parents or
             path.resolve() == Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve())
         self.book = book or os.getenv("KNIT_BOOK", "default")
+        self.report_id = self.book
         self.memory = Memory(path, self.book)
         self.db = self.memory.db
         self.db.executescript("""
@@ -97,6 +98,9 @@ class Store:
         self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
                         (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
+        from . import reports
+        reports.setup(self)
+
     def close(self):
         self.memory.close()
 
@@ -136,15 +140,17 @@ class Store:
             """, (title.strip(), manual, self.book, thread_id, manual)).rowcount == 1
 
     def new_session(self, thread_id=None):
+        from . import reports
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            report_id = reports.reserve(self)
             number = self.db.execute(
                 "SELECT coalesce(max(session),0)+1 FROM chat_sessions WHERE book=?",
                 (self.book,)).fetchone()[0]
             self.db.execute("INSERT INTO chat_sessions(book,session) VALUES(?,?)",
                             (self.book, number))
-            self.db.execute("INSERT INTO chat_threads(book,session,id) VALUES(?,?,?)",
-                            (self.book, number, thread_id or str(uuid4())))
+            self.db.execute("INSERT INTO chat_threads(book,session,id,report) VALUES(?,?,?,?)",
+                            (self.book, number, thread_id or str(uuid4()), report_id))
             return number
 
     def history(self, session):

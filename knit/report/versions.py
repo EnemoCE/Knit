@@ -70,19 +70,24 @@ class Version:
 
 
 class Versions:
-    def __init__(self, store):
+    def __init__(self, store, report_id=None):
+        from . import reports
+        reports.setup(store)
+        if report_id is not None:
+            reports.select(store,report_id)
+        self.report_id = getattr(store,'report_id',store.book)
         self.store = store
         self.db, self.book, self.source = store.db, store.book, store.source
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS report_versions(
-                book TEXT, number INTEGER, snapshot TEXT, operation TEXT, digest TEXT,
+                report_id TEXT, book TEXT AS (report_id) VIRTUAL, number INTEGER, snapshot TEXT, operation TEXT, digest TEXT,
                 change TEXT, triggers TEXT, cost_rub REAL, elapsed_ms INTEGER, last_id INTEGER,
                 created TEXT DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY(book,number), UNIQUE(book,operation));
+                PRIMARY KEY(report_id,number), UNIQUE(report_id,operation));
             CREATE TABLE IF NOT EXISTS report_fragments(
-                book TEXT, number INTEGER, ordinal INTEGER, ref TEXT,
+                report_id TEXT, book TEXT AS (report_id) VIRTUAL, number INTEGER, ordinal INTEGER, ref TEXT,
                 offset INTEGER, length INTEGER, text TEXT, checksum TEXT,
-                PRIMARY KEY(book,number,ordinal));
+                PRIMARY KEY(report_id,number,ordinal));
         """)
 
     def open_source(self, ref):
@@ -98,8 +103,8 @@ class Versions:
         if anchor:
             row = self.db.execute("""
                 SELECT ref,offset,length,text,checksum FROM report_fragments
-                WHERE book=? AND ref=? AND offset=? AND length=? LIMIT 1
-            """, (self.book, *anchor.groups())).fetchone()
+                WHERE report_id=? AND ref=? AND offset=? AND length=? LIMIT 1
+            """, (self.report_id, *anchor.groups())).fetchone()
             if not row:
                 raise ValueError("Фрагмент не существует")
             return self.open_source(Fragment(*row))
@@ -108,9 +113,9 @@ class Versions:
     def get(self, number=None):
         row = self.db.execute("""
             SELECT number,snapshot,operation,change,triggers,cost_rub,elapsed_ms,created
-            FROM report_versions WHERE book=? AND (? IS NULL OR number=?)
+            FROM report_versions WHERE report_id=? AND (? IS NULL OR number=?)
             ORDER BY number DESC LIMIT 1
-        """, (self.book, number, number)).fetchone()
+        """, (self.report_id, number, number)).fetchone()
         if not row:
             if number is None:
                 return None
@@ -120,14 +125,14 @@ class Versions:
         report = Report(data["title"], tuple(Section(**s) for s in data["sections"]))
         fragments = self.db.execute("""
             SELECT ref,offset,length,text,checksum FROM report_fragments
-            WHERE book=? AND number=? ORDER BY ordinal
-        """, (self.book, number))
+            WHERE report_id=? AND number=? ORDER BY ordinal
+        """, (self.report_id, number))
         return Version(number, report, operation, change, tuple(json.loads(triggers)), cost_rub,
                        ms, created, tuple(Fragment(*r) for r in fragments))
 
     def history(self):
         rows = self.db.execute(
-            "SELECT number FROM report_versions WHERE book=? ORDER BY number", (self.book,))
+            "SELECT number FROM report_versions WHERE report_id=? ORDER BY number", (self.report_id,))
         return [self.get(n) for n, in rows]
 
     def diff(self, before, after):
@@ -148,16 +153,16 @@ class Versions:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             old = self.db.execute(
-                "SELECT number,digest FROM report_versions WHERE book=? AND operation=?",
-                (self.book, operation)).fetchone()
+                "SELECT number,digest FROM report_versions WHERE report_id=? AND operation=?",
+                (self.report_id, operation)).fetchone()
             if old:
                 if old[1] != digest:
                     raise ValueError("Этот ID операции уже занят другим содержимым")
                 return self.get(old[0])
             number, last_id, prior = self.db.execute("""
-                SELECT number,last_id,snapshot FROM report_versions WHERE book=?
+                SELECT number,last_id,snapshot FROM report_versions WHERE report_id=?
                 ORDER BY number DESC LIMIT 1
-            """, (self.book,)).fetchone() or (0, 0, None)
+            """, (self.report_id,)).fetchone() or (0, 0, None)
             if base is not None and base != number:
                 raise ValueError(f"Конфликт версий, актуальная версия {number}")
             for ref in triggers:
@@ -180,16 +185,23 @@ class Versions:
             snapshot = Report(report.title, tuple(sections))
             number += 1
             self.db.execute("""
-                INSERT INTO report_versions(book,number,snapshot,operation,digest,change,
+                INSERT INTO report_versions(report_id,number,snapshot,operation,digest,change,
                     triggers,cost_rub,elapsed_ms,last_id) VALUES(?,?,?,?,?,?,?,?,?,?)
-            """, (self.book, number, json.dumps(asdict(snapshot), ensure_ascii=False),
+            """, (self.report_id, number, json.dumps(asdict(snapshot), ensure_ascii=False),
                   operation, digest, change, json.dumps(triggers), cost_rub, elapsed_ms, last_id))
             self.db.executemany("""
-                INSERT INTO report_fragments(book,number,ordinal,ref,offset,length,text,checksum)
+                INSERT INTO report_fragments(report_id,number,ordinal,ref,offset,length,text,checksum)
                 VALUES(?,?,?,?,?,?,?,?)
-            """, ((self.book, number, i, f.ref, f.offset, f.length, f.text, f.checksum)
+            """, ((self.report_id, number, i, f.ref, f.offset, f.length, f.text, f.checksum)
                   for i, f in enumerate(fragments)))
+            self.db.execute("""INSERT INTO reports(id,owner,title) VALUES(?,?,?)
+                ON CONFLICT(id) DO UPDATE SET title=excluded.title WHERE manual=0""",
+                (self.report_id,self.book,snapshot.title))
             from .findings import publish
             version = self.get(number)
-            publish(self.store, version)
+            # A caller may have opened another report on the same connection since construction.
+            from copy import copy
+            selected = copy(self.store)
+            selected.report_id = self.report_id
+            publish(selected, version)
             return version

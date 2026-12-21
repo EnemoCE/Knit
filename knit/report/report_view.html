@@ -27,6 +27,7 @@ dialog button {float:right}
 <script>
 const modal = document.querySelector("dialog");
 const {version,live,panel} = document.body.dataset;
+const reportId = location.pathname.split("/")[2];
 if (panel === "1") {
   for(const a of document.querySelectorAll('nav a,.downloads a:last-child')) {
     const url = new URL(a.href);
@@ -54,7 +55,7 @@ if (panel === "1") for(const a of document.querySelectorAll(".citation[data-anch
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     try {
-      const response = await fetch("/knit/source?anchor="+encodeURIComponent(a.dataset.anchor));
+      const response = await fetch("/knit/source?report_id="+reportId+"&anchor="+encodeURIComponent(a.dataset.anchor));
       if(!response.ok) throw Error();
       const data = await response.json();
       modal.querySelector("h3").textContent="Сообщение в чате";
@@ -91,7 +92,7 @@ window.addEventListener("message",e=>{
 });
 if(live==="1") setInterval(async()=>{
   if (document.hidden || modal.open) return;
-  const r=await fetch("/knit/status",{cache:"no-store"});
+  const r=await fetch("/knit/status?report_id="+reportId,{cache:"no-store"});
   if(r.ok && (await r.json()).version>Number(version)) location.reload();
 },4000);
 </script>

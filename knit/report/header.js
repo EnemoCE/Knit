@@ -4,6 +4,36 @@
   panel.hidden = true;
   panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-size" hidden></div><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
+  const picker = document.createElement("details");
+  picker.className="knit-picker";
+  picker.innerHTML='<summary>Отчёт этого чата · <b></b></summary><div><input type="search" aria-label="Поиск отчётов" placeholder="Поиск по названию"><div class="knit-results"></div><button data-bind="new">Новый отчёт</button><button data-bind="off">Не вести отчёт</button></div>';
+  panel.querySelector("header").after(picker);
+  const search = picker.querySelector("input");
+  function listReports() {
+    const term = search.value.toLocaleLowerCase().trim();
+    const results = picker.querySelector(".knit-results");
+    results.replaceChildren();
+    for (const item of state.reports || []) {
+      if (!item.title.toLocaleLowerCase().includes(term)) continue;
+      const option = document.createElement("button");
+      option.dataset.bind=item.id;
+      option.textContent=item.title;
+      if (item.id === state.report_id) {
+        option.setAttribute("aria-current","true");
+        option.disabled=true;
+      }
+      results.append(option);
+    }
+    if (!results.childElementCount) results.textContent = term ? "Ничего не найдено" : "Сохранённых отчётов пока нет";
+  }
+  search.oninput=listReports;
+  picker.ontoggle=()=>{
+    if (picker.open) {search.value="";listReports();search.focus()}
+  };
+  picker.onclick=e=>{
+    const button=e.target.closest("button[data-bind]");
+    if (button && !inFlight) sync("bind",{report_id:button.dataset.bind});
+  };
   const field = document.createElement("label");
   field.className="knit-wishes";
   field.innerHTML='<span>Пожелания к этому отчёту</span><small role="status"></small><textarea rows="2" placeholder="Например, подробнее о методах"></textarea>';
@@ -13,11 +43,11 @@
   function flush() {
     clearTimeout(timer);
     if(!dirty) return saving;
-    const body=wishes.value;
+    const body=wishes.value, thread=currentThread, target=state.report_id;
     saving=saving.catch(()=>{}).then(async()=>{
-      const r=await fetch("/knit/wishes",{method:"POST",headers:{"X-Knit":"1"},body,keepalive:true});
+      const r=await fetch("/knit/wishes?thread="+encodeURIComponent(thread)+"&report_id="+encodeURIComponent(target),{method:"POST",headers:{"X-Knit":"1"},body,keepalive:true});
       if(!r.ok) throw Error();
-      if(body===wishes.value) {
+      if(body===wishes.value && thread===currentThread && target===state.report_id) {
         dirty=false;
         saved.textContent="Сохранено";
       }
@@ -35,7 +65,7 @@
   const offer = document.createElement('section');
   offer.id = "knit-offer";
   offer.hidden = true;
-  offer.innerHTML = '<b>Вести отчёт?</b><p>Редактор обработает вопросы и ответы из всех чатов этой тетради и будет добавлять новые. Вызовы модели оплачиваются отдельно.</p><button id="knit-begin">Вести отчёт</button><button id="knit-later">Не сейчас</button>';
+  offer.innerHTML = '<b>Вести отчёт?</b><p>Редактор учтёт ответы этого чата. В панели можно выбрать и существующий отчёт. Вызовы модели оплачиваются отдельно.</p><button id="knit-begin">Вести отчёт</button><button id="knit-later">Не сейчас</button>';
   const style = document.createElement("style");
   style.textContent = `
     #delete-thread,#thread-history > .alert[role="status"].bg-blue-50 {display:none}
@@ -46,12 +76,23 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:12px 20px}
+    .knit-picker {position:relative;padding:10px 16px 0;font-size:14px}
+    .knit-picker summary {cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .knit-picker summary b {color:#6257c9}
+    .knit-picker summary:after {content:" ▾"}
+    .knit-picker>div {position:absolute;inset:calc(100% + 6px) 12px auto;z-index:5;padding:10px;
+      background:inherit;background-color:white;border:1px solid #d6d5e0;border-radius:12px;box-shadow:0 12px 32px #0001}
+    .knit-picker input {display:block;width:100%;padding:8px;border:1px solid #d6d5e0;border-radius:8px;background:transparent}
+    .knit-results {max-height:34vh;overflow:auto;display:grid;gap:4px;padding:8px 0;border-bottom:1px solid #8883}
+    .knit-results button {text-align:left;overflow-wrap:anywhere}
+    .knit-picker button[data-bind="new"] {color:#6257c9;font-weight:600}
+    .dark .knit-picker>div {background-color:#252526}
     .knit-size {padding:10px 16px 0;font-size:13px;color:#565972}
-    .knit-wishes {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
+    .knit-wishes:not([hidden]) {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
     .knit-wishes small {float:right;color:#6257c9;font-weight:400}
     .knit-wishes textarea {display:block;width:100%;margin-top:5px;border:1px solid #d6d5e0;
       border-radius:9px;padding:7px 10px;font-size:14px;font-weight:400;color:#232638;background:white;resize:vertical}
-    .knit-actions {padding:10px 14px 0;display:flex;flex-wrap:wrap;gap:6px}
+    .knit-actions:not([hidden]) {padding:10px 14px 0;display:flex;flex-wrap:wrap;gap:6px}
     #knit-panel .knit-actions button {color:#493eb3;background:#f3f1ff;font-size:13px}
     #knit-panel button:disabled {opacity:.55;cursor:default}
     #knit-panel iframe {width:100%;flex:1;border:0}
@@ -83,11 +124,31 @@
     if (!inFlight) return sync("findings", data);
   });
   function apply(next) {
+    if (state.report_id!==next.report_id) {
+      frame.removeAttribute("src");
+      picker.open=false;
+      clearTimeout(timer);
+      dirty=false;
+      saved.textContent="";
+    }
     state = next;
+    const selected = (state.reports || []).find(item=>item.id===state.report_id);
+    picker.querySelector("b").textContent=selected?.title || (state.report_id?"Новый отчёт":"Не выбран");
+    if (picker.open && document.activeElement!==search) listReports();
+    field.hidden=!state.enabled;
+    panel.querySelector(".knit-actions").hidden=!state.enabled;
     updateFindings(state);
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
-    if (!state.enabled) return;
+    if (!state.enabled) {
+      frame.hidden=true;
+      status.textContent="";
+      panel.querySelector(".knit-size").hidden=true;
+      const hint = panel.querySelector("p");
+      hint.hidden=false;
+      hint.textContent = threadId() ? "Выберите отчёт выше или начните новый." : "Отправьте первое сообщение, чтобы выбрать отчёт.";
+      return;
+    }
     const size = panel.querySelector(".knit-size");
     size.textContent = state.size || "";
     size.hidden = !state.size;
@@ -113,25 +174,39 @@
     try {
       const thread = threadId();
       if (currentThread !== thread) {
+        if(dirty) await flush();
         currentThread=thread;
         manual=muted=false;
       }
-      if(action==="repeat") await flush();
-      const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {
+      if(action==="repeat" || action==="bind") await flush();
+      const target = post && state.report_id ? "&report_id="+encodeURIComponent(state.report_id) : "";
+      const send = async (name,payload)=>fetch("/knit/"+name+"?thread="+encodeURIComponent(thread)+target,{
         method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"},
-        body:action==="repeat" ? wishes.value : JSON.stringify(data)});
-      if(r.status===409) { window.alert((await r.json()).detail); return; }
-      if(!r.ok) throw Error();
-      const next = await r.json();
-      if(thread===threadId() && (post || !inFlight)) apply(next);
-      if(action==="start") toggle(true);
+        body:name==="repeat" ? wishes.value : JSON.stringify(payload)});
+      let response = await send(action,data);
+      while (true) {
+        if(response.status===409) { window.alert((await response.json()).detail); return; }
+        if(!response.ok) throw Error();
+        const next = await response.json();
+        if(thread!==threadId()) return;
+        if(next.count) {
+          if(!window.confirm("В отчёт войдут ответы из истории этого чата. Количество — "+next.count+
+              ". Редактор выполнит одно платное обновление. Продолжить?")) return;
+          const report_id = data?.report_id || state.report_id;
+          response=await send("bind",{report_id,confirmed:next.count});
+          continue;
+        }
+        if(post || !inFlight) apply(next);
+        if(action==="start" || action==="bind") {picker.open=false;toggle(true)}
+        break;
+      }
     } catch {
       if(post) window.alert("Не удалось связаться с Knit. Обновите страницу и повторите.");
     } finally {if(post) inFlight=false}
   }
   button.onclick = ()=> {
-    if(state.enabled) toggle(panel.hidden);
-    else {muted = false;manual = offer.hidden; muted = !manual; offer.hidden = !manual}
+    toggle(panel.hidden);
+    if(!panel.hidden && !state.enabled) picker.open=true;
   };
   panel.querySelector("#knit-close").onclick = ()=>toggle(false);
   retry.onclick=()=>{if(!inFlight)sync("repeat")};

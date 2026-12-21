@@ -32,19 +32,20 @@ class Size:
         return f"Отчёт: {count} знаков" + (f" · {self.share} разговора" if self.chat else "")
 
 
-def conversation(db, book, number=None, triggers=()):
+def conversation(db, book, number=None, triggers=(), *, report_id=None):
     """Count each consumed message once. A later replacement cannot change an older version."""
+    report_id = report_id or book
     refs = set(triggers)
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "report_versions" in tables:
         for raw, in db.execute("""SELECT triggers FROM report_versions
-                WHERE book=? AND (? IS NULL OR number<=?)""", (book,number,number)):
+                WHERE book=? AND (? IS NULL OR number<=?)""", (report_id,number,number)):
             refs.update(json.loads(raw))
     if "editor_runs" in tables:
         for raw, in db.execute("""SELECT triggers FROM editor_runs
                 WHERE book=? AND outcome='unchanged' AND (? IS NULL OR rowid<=(
                     SELECT max(rowid) FROM editor_runs WHERE book=? AND version=?))""",
-                    (book,number,book,number)):
+                    (report_id,number,report_id,number)):
             refs.update(json.loads(raw))
     if "chat_replacements" in tables:
         previous = {new:old for old,new in db.execute(
@@ -93,10 +94,10 @@ def _snapshot(raw, chat):
     return measure(report, chat)
 
 
-def saved(db, book, number):
+def saved(db, book, number, *, report_id=None):
     """Reuse the Markdown parse during panel polling, keyed by immutable contents."""
     row = db.execute("SELECT snapshot FROM report_versions WHERE book=? AND number=?",
-                     (book, number)).fetchone()
+                     (report_id or book, number)).fetchone()
     if not row:
         raise ValueError("Версия отчёта не найдена")
-    return _snapshot(row[0], conversation(db, book, number))
+    return _snapshot(row[0], conversation(db, book, number, report_id=report_id))
