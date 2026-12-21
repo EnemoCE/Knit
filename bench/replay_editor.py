@@ -37,7 +37,8 @@ def import_pair(src, store, session, refs):
     with db:
         db.execute("INSERT OR IGNORE INTO chat_sessions(book,session) VALUES(?,?)", (book, session))
         for table, where in tables:
-            cols = ",".join(r[1] for r in db.execute(f"PRAGMA table_info({table})"))
+            available = {r[1] for r in src.execute(f"PRAGMA table_info({table})")}
+            cols = ",".join(r[1] for r in db.execute(f"PRAGMA table_info({table})") if r[1] in available)
             query = f"SELECT {cols} FROM {table} WHERE book=? AND {where} ORDER BY 1,2,3"
             args = [book] * (query.count("?")-2) + refs
             data = src.execute(query, args).fetchall()

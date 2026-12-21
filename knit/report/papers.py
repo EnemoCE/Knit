@@ -98,7 +98,7 @@ class EuropePMC:
             key = row["source"] + ":" + row["id"]
             journal = row.get("journalInfo", {}).get("journal", {})
             paper = dict(id=key, title=plain(row.get("title")), authors=row.get("authorString", ""),
-                         year=row.get("pubYear"), journal=journal.get("title", ""),
+                         year=row.get("pubYear"), journal=journal.get("title", ""), doi=row.get("doi", ""),
                          abstract=plain(row.get("abstractText")), pmcid=row.get("pmcid"),
                          full=bool(row.get("pmcid") and row.get("isOpenAccess") == "Y"),
                          url=f"https://europepmc.org/article/{row['source']}/{row['id']}")

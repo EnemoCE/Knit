@@ -69,7 +69,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
     async def test_rollback_on_limit_timeout_or_invalid_end(self):
         v = await self.run_model(Model(write("А"), "Добавлена А"))
         with self.assertRaises(RuntimeError):
-            await self.run_model(Model(write("Б")), "second", steps=1)
+            await self.run_model(Model(write('<src ref="s7.1">Б</src>')), "second", steps=1)
         with self.assertRaises(TimeoutError):
             await self.run_model(Model(None), "timeout", seconds=.01)
         with self.assertRaises(ValueError):
@@ -141,7 +141,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Отклонённые",model.requests[2][-1]["content"])
         self.assertEqual(result.number,1)
         with self.assertRaises(RuntimeError):
-            await self.run_model(Model(write("Новые данные")), "limit", steps=1)
+            await self.run_model(Model(write("Новые данные"), ""), "limit", steps=2)
         continued = Model("Новые данные сохранены")
         v = await self.run_model(continued, "continue", resume="limit")
         self.assertIn("Новые данные",continued.requests[0][-1]["content"])
@@ -173,21 +173,59 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_second_interruption_keeps_the_whole_draft(self):
         with self.assertRaises(RuntimeError):
-            await self.run_model(Model(write("А")), "one", steps=1)
+            await self.run_model(Model(write("А"), ""), "one", steps=2)
         with self.assertRaises(RuntimeError):
             await self.run_model(Model(write("Б"), ""), "two", resume="one", steps=2)
         result = await self.run_model(Model("Добавлены оба раздела"), "three", resume="two")
         self.assertEqual([s.body for s in result.report.sections], ["А","Б"])
         self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],2)
 
-    async def test_last_call_only_requests_summary(self):
-        class Final(Model):
-            async def astream(self, messages, tools):
-                self.tools = tools
-                async for chunk in super().astream(messages, tools):
-                    yield chunk
-        model = Final(write("Раздел"),"Добавлен раздел")
-        result = await self.run_model(model, steps=2)
-        self.assertEqual(model.tools, [])
+    async def test_limit_with_valid_draft_publishes(self):
+        result = await self.run_model(Model(write("А")), steps=1)
+        self.assertIn("Добавлены разделы",result.change)
         self.assertEqual(len(result.report.sections),1)
-        self.assertEqual(len(model.requests),2)
+
+    async def test_one_response_with_finish_and_order(self):
+        from knit.report.versions import Section, Report
+        self.versions.save(Report("Отчёт",(Section("Раз","А"),Section("Два","Б"))),"seed","Старт",self.refs)
+        class Batch(Model):
+            async def astream(self, messages, tools):
+                assert "finish" in {t["function"]["name"] for t in tools}
+                first = write("В")
+                first["args"]["after"]="sec-1"
+                yield AIMessageChunk(content="",tool_calls=[first,write("Г"),dict(
+                    id="f",name="finish",args={"summary":"Добавлены два раздела"})],
+                    response_metadata={"finish_reason":"tool_calls"})
+        v=await self.run_model(Batch(),steps=1)
+        self.assertEqual([s.body for s in v.report.sections], ["А","В","Г","Б"])
+        self.assertEqual(self.store.db.execute("SELECT steps FROM editor_runs").fetchone()[0],1)
+
+    async def test_reject_existing_address_only_outside_attributes(self):
+        bad = write("В материале d1 и ответе s1.2")
+        good = write('D2-рецепторы, d777 <src ref="d1">Факт</src>')
+        client = Model(bad,good,dict(id="f",name="finish",args={"summary":"Готово"}))
+        v=await self.run_model(client)
+        self.assertIn("служебный адрес",client.requests[1][-1]["content"])
+        self.assertEqual(len(v.report.sections),1)
+        self.assertIn("D2-рецепторы",v.report.sections[0].body)
+
+    async def test_failed_write_finish_and_retry(self):
+        class Batch(Model):
+            async def astream(self, messages, tools):
+                self.requests.append(messages.copy())
+                finish=dict(id="f",name="finish",args={"summary":"Два раздела"})
+                wrong=write("см. s1.2")
+                wrong["args"]["title"]="Б"
+                fix=write("Второй")
+                fix["args"]["title"]="Б"
+                batch=[write("Первый"),wrong,finish] if len(self.requests)==1 else [fix,finish]
+                yield AIMessageChunk(content="",tool_calls=batch,response_metadata={"finish_reason":"tool_calls"})
+        model=Batch()
+        v=await self.run_model(model,steps=2)
+        self.assertEqual([s.body for s in v.report.sections],["Первый","Второй"])
+        self.assertIn("служебный адрес s1.2", model.requests[1][-2]["content"])
+        self.assertEqual(len(self.versions.history()),1)
+
+    async def test_unchanged_finish(self):
+        result=await self.run_model(Model(dict(id="f",name="finish",args={"summary":"Без изменений: повтор"})))
+        self.assertIsNone(result)
