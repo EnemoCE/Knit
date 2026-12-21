@@ -124,3 +124,12 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.run_model(Model(write('<src ref="s1.2">.</src>'),second,"Всё хорошо"))
         self.assertIsNone(self.versions.get())
+
+    async def test_report_title_is_validated_and_saved_with_sections(self):
+        def title(value):
+            return dict(id="title", name="set_title", args={"title":value})
+        model = Model(title("Две\nстроки"), title("Сон и память"), write("Факт"), "Есть данные")
+        version = await self.run_model(model)
+        self.assertIn("заголовок",model.requests[1][-1]["content"])
+        self.assertEqual(version.report.title, "Сон и память")
+        self.assertEqual(version.number, 1)
