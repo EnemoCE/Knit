@@ -121,6 +121,8 @@ def install(app):
             raise HTTPException(403)
 
     routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
+    from . import nav
+    nav.install(routes)
 
     @routes.get("/knit/spending")
     async def spending(thread: str = ""):

@@ -58,7 +58,7 @@ def validate(section, store):
         raise ValueError(f"В разделе «{TITLE}» разрешено не больше {count} пунктов.")
 
 
-def publish(store, version):
+def publish(store, version, *, report_id=None):
     """Run inside Versions.save so a rejected item cannot leave half a version."""
     if not any(is_findings(s.title) for s in version.report.sections):
         return
@@ -67,19 +67,20 @@ def publish(store, version):
     if not enabled or len(entries) > count:
         raise ValueError(f"Раздел «{TITLE}» выключен или превышено число пунктов.")
     claims.setup(store)
+    report_id = claims.report_key(store) if report_id is None else report_id
     for entry in entries:
         refs = list(dict.fromkeys(f.ref for f in entry["fragments"]))
-        store.db.execute("""INSERT INTO claims(book,kind,text,author,status,refs,section,version)
-            VALUES(?,'finding',?,'model','proposed',?,?,?) ON CONFLICT(book,kind,text) DO UPDATE SET
+        store.db.execute("""INSERT INTO claims(book,report_id,kind,text,author,status,refs,section,version)
+            VALUES(?,?,'finding',?,'model','proposed',?,?,?) ON CONFLICT(book,report_id,kind,text) DO UPDATE SET
             version=excluded.version, section=excluded.section, refs=excluded.refs, updated=CURRENT_TIMESTAMP
             WHERE claims.status='proposed'""",
-            (store.book, entry["text"], json.dumps(refs), entry["section"], version.number))
+            (store.book, report_id, entry["text"], json.dumps(refs), entry["section"], version.number))
 
 
 def pending(store, version):
     if not version or not options(store)[0]:
         return []
-    return [dict(id=r["id"], text=r["text"]) for r in claims.rows(store, "proposed")
+    return [dict(id=r["id"], text=r["text"]) for r in claims.rows(store, "proposed", report_id=claims.report_key(store))
             if r["kind"] == "finding" and r["version"] == version]
 
 
@@ -87,14 +88,15 @@ def decide(store, version, shown, selected):
     if not (type(version) is int and isinstance(shown, list) and isinstance(selected, list)
             and all(type(n) is int for n in [*shown, *selected]) and set(selected) <= set(shown)):
         raise ValueError("Проверьте выбранные пункты.")
+    report_id = claims.report_key(store)
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")
         latest = store.db.execute("SELECT max(number) FROM report_versions WHERE book=?",
-                                  (store.book,)).fetchone()[0]
+                                  (report_id,)).fetchone()[0]
         if latest != version or not shown or shown != [r["id"] for r in pending(store, latest)]:
             raise ValueError("Список выводов изменился. Откройте карточку ещё раз.")
         store.db.executemany("""UPDATE claims SET status=?, updated=CURRENT_TIMESTAMP
-            WHERE book=? AND id=? AND version=? AND status='proposed'""",
-            [("accepted" if n in selected else "rejected", store.book, n, version) for n in shown])
+            WHERE book=? AND report_id=? AND id=? AND version=? AND status='proposed'""",
+            [("accepted" if n in selected else "rejected", store.book, report_id, n, version) for n in shown])
     if selected:
         claims.mirror(store)
