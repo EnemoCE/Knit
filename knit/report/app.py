@@ -17,7 +17,7 @@ if __package__ != "knit.report":
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report import spend, accounts
-from knit.report import report_queue, model_options, bibliography, settings
+from knit.report import report_queue, model_options, bibliography, settings, reports
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.cite import chat_text
 from knit.report.store import Store
@@ -106,6 +106,7 @@ async def resume(thread):
     refresh_citations()
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
+        store.report_id = reports.for_session(store,number) or store.book
         await model_options.refresh_catalog()
         await model_options.show_settings(store)
         last = store.history(number)[-2:]
@@ -135,6 +136,7 @@ async def regenerate(action):
 
 
 async def respond(store, session, ref, client, previous=None):
+    store.report_id = reports.for_session(store, session) or ''
     steps = []
     group = None
     publishing = asyncio.Lock()
@@ -175,6 +177,7 @@ async def respond(store, session, ref, client, previous=None):
     reply.content = chat_text(reply.content, store) + label(address)
     await reply.send()
     await offer_regeneration(address, reply.id, steps)
+    store.report_id = reports.for_session(store, session) or ''
     report_queue.schedule(store)
     thread_id = cl.context.session.thread_id
     if not previous:
@@ -250,6 +253,7 @@ async def on_message(message):
 @cl.on_settings_update
 async def options(values):
     with closing(Store()) as store:
+        store.report_id = reports.for_thread(store, cl.context.session.thread_id) or store.book
         try:
             k = float(values["batch"])
             if k not in (1, 2, 3, 5):

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""General writing preferences and per-report overrides. A book has one live report."""
+"""General writing preferences and per-report overrides."""
 def _scope(store, general):
     store.db.execute("CREATE TABLE IF NOT EXISTS report_wishes(scope TEXT PRIMARY KEY, body TEXT NOT NULL)")
-    return "global" if general else "book:" + store.book
+    return "global" if general else "book:" + store.report_id
 
 
 def read(store, *, general=False):

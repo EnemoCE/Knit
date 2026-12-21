@@ -28,7 +28,7 @@ class ReportPage(unittest.TestCase):
 
     def test_restart_allows_repeating_an_interrupted_update(self):
         with closing(Store()) as store, store.db:
-            store.db.execute("""INSERT INTO editor_runs(book,operation,triggers,outcome,trace_id)
+            store.db.execute("""INSERT INTO editor_runs(report_id,operation,triggers,outcome,trace_id)
                               VALUES('local','orphan','["s1.1","s1.2"]','running','t')""")
         state = self.client.get("/knit/status").json()
         self.assertEqual(state["state"], "interrupted")

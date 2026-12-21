@@ -97,7 +97,9 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         client = Model(write("А"), "Один", write("Б"), "Два", write("В"), "Три", write("Г"), "Четыре")
         await asyncio.gather(drain(store, lambda: client), drain(store, lambda: client))
         self.assertEqual(len(self.versions.history()), 2)
-        session = store.new_session()
+        from knit.report import reports
+        session = store.new_session("second")
+        self.assertEqual(reports.bind(store,"second",store.book),0)
         store.ask(session, "Третий")
         store.local_reply(session, "Ответ 3")
         await drain(store, lambda: client)
