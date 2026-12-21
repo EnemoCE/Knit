@@ -1,0 +1,79 @@
+<style>
+#knit-history {width:100%;margin-inline:0;color:#242638}
+#knit-history>details>summary {padding:.6em 0;cursor:pointer;font-size:15px}
+#knit-history section {padding:12px;border:1px solid #e3e5ee;border-radius:12px;margin-bottom:10px}
+#knit-history section span {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#knit-history small {font-variant-numeric:tabular-nums}
+#knit-history section>a {display:block;font-size:12px;color:#555f72;margin-top:4px}
+#knit-history .history-actions {display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px}
+#knit-history a,#knit-history button {padding:2px 0;margin:0;text-align:left;background:none;border:none;
+  font-family:inherit;font-size:13px;font-weight:500;line-height:1.35;color:#5045ca}
+#knit-history a:hover,#knit-history button:hover {text-decoration:underline}
+#knit-history button:disabled {color:#797d91;cursor:progress}
+#knit-history .omitted {padding:12px;border-radius:12px;background:#fff2db;color:#604713}
+#knit-history [role=status]:not(:empty) {position:sticky;bottom:0;background:#f1f0ff;padding:10px;border-radius:10px}
+#knit-history-diff {padding:14px 18px;font-size:14px;overflow:auto;background:#f7f8fb;border-radius:12px}
+#knit-history-diff button {float:right;margin-left:10px}
+#knit-history-diff .changes {margin:0}
+@media screen and (max-width:850px) {.layout:has(#knit-history) {display:flex;flex-direction:column;gap:12px}
+ #knit-history {order:-1;position:static;max-height:42vh;margin-top:0}}
+@media screen {body[data-panel="1"] #knit-history {max-height:42vh}}
+@media print {#knit-history,#knit-history-diff {display:none!important}}
+</style>
+<script>
+(() => {
+  const panel=document.querySelector("#knit-history");
+  const {report,base}=panel.dataset;
+  const status=panel.querySelector("[role=status]");
+  const prefix="/knit/history/"+report+"/";
+  const target="/report/"+report+(document.body.dataset.panel==="1"?"?panel=1":"");
+  if (document.body.dataset.panel==="1" || matchMedia("(max-width:850px)").matches)
+    panel.querySelector("details").open=false;
+  async function compare(pair) {
+    const [before,after]=pair.split(",");
+    const response=await fetch(prefix+"diff?before="+before+"&after="+after,{cache:"no-store"});
+    if(!response.ok || !response.headers.get("content-type")?.startsWith("text/html"))throw Error();
+    const text=await response.text();
+    document.querySelector("#knit-history-diff")?.remove();
+    const diff=document.createElement("section");
+    diff.id="knit-history-diff";
+    // The local diff endpoint escapes all report text before adding ins/del tags.
+    diff.innerHTML=text;
+    const close=document.createElement("button");
+    close.textContent="Закрыть";
+    close.onclick=()=>diff.remove();
+    diff.prepend(close);
+    diff.querySelector("details").open=true;
+    document.querySelector("main").prepend(diff);
+    diff.scrollIntoView({block:"start"});
+  }
+  panel.addEventListener("click", async event=>{
+    const button=event.target.closest("button");
+    if(!button || button.disabled)return;
+    const {compare:pair,restore,catchup}=button.dataset;
+    status.textContent="";
+    if(pair) {
+      try {await compare(pair)}
+      catch {status.textContent="Не удалось сравнить версии. Обновите страницу."}
+      return;
+    }
+    const prompt=restore?
+      "Вернуться к версии "+restore+"? Будет отменено версий: "+(base-restore)+
+        ". Все версии останутся в истории. Возврат бесплатный.":
+      "Учесть ответы после возврата ("+catchup+") одним обновлением? Это платный вызов редактора.";
+    if(!confirm(prompt))return;
+    panel.querySelectorAll("button").forEach(el=>el.disabled=true);
+    status.textContent=restore?"Возвращаем версию…":"Редактор учитывает ответы…";
+    try {
+      const action=restore?"restore?version="+restore+"&base=":"catchup?base=";
+      const response=await fetch(prefix+action+base,{method:"POST",headers:{"X-Knit":"1"}});
+      const result=await response.json();
+      if(!response.ok || !result.version)throw Error();
+      location.assign(target);
+    } catch {
+      status.textContent="Обновите страницу и проверьте, завершена ли операция.";
+      panel.querySelectorAll("button").forEach(el=>el.disabled=false);
+    }
+  });
+})();
+</script>

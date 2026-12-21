@@ -18,6 +18,7 @@ from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
 from .store import Store
 from .versions import Versions
+from . import history
 
 _printing = asyncio.Semaphore(1)
 
@@ -63,22 +64,30 @@ def status(store, thread=None):
                     for _,pair,_ in queue.pending(store))))
 
 
-def changes(versions, number):
-    if number <= 1:
+def changes(versions, number, *, before=None):
+    if before is None and number <= 1:
         return ""
+    start = number - 1 if before is None else before
+    left, right = (versions.get(n).report.title for n in (start, number))
     rows = []
-    for key, (before,after) in sorted(versions.diff(number-1,number).items()):
+    if left != right:
+        rows.append(f"<del>{escape(reader_text(left, versions.source))}</del>"
+                    f"<ins>{escape(reader_text(right, versions.source))}</ins>")
+    for key, (before,after) in sorted(versions.diff(start,number).items()):
         def lines(side):
             if not side:
                 return []
             plain = re.sub(r'</?src\b[^>]*>', '', side[1].body).replace("**", "")
             return [reader_text(side[1].title,versions.source), *reader_text(plain,versions.source).splitlines()]
         rows.append(f"<h3>{escape(reader_text((after or before)[1].title, versions.source))}</h3>")
+        if before and after and before[0] != after[0]:
+            rows.append(f"<p>Раздел перемещён с позиции {before[0]+1} на {after[0]+1}</p>")
         for line in difflib.ndiff(lines(before), lines(after)):
             if line[:2] in ("- ", "+ "):
                 tag = "del" if line.startswith("-") else "ins"
                 rows.append(f"<{tag}>{escape(line[2:])}</{tag}>")
-    return f'<details class="changes"><summary>Что изменилось с версии {number-1}</summary>{"".join(rows)}</details>'
+    return (f'<details class="changes"><summary>Что изменилось с версии {start} до {number}</summary>'
+            + ("".join(rows) or "Текст одинаковый") + "</details>")
 
 
 def excerpt(versions, anchor):
@@ -131,6 +140,8 @@ def install(app):
             raise HTTPException(403)
 
     routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
+
+    history.install(routes)
 
     @routes.get("/knit/spending")
     async def spending(thread: str = ""):
@@ -246,12 +257,14 @@ def install(app):
             if not item:
                 raise HTTPException(404, "Версия не найдена")
             headers = {"Cache-Control":"no-store", "X-Frame-Options":"SAMEORIGIN",
-                       "Referrer-Policy":"no-referrer"}
+                       "Referrer-Policy":"same-origin"}
             if format in ("md", "tags"):
                 md = item.report.render(store.source if format == "md" else None)
                 headers["Content-Disposition"] = f'attachment; filename="Knit-{item.number}-{format}.md"'
                 return Response(md, media_type="text/markdown", headers=headers)
-            html = page_html(item, versions.history(), store.source,
+            pages = versions.history()
+            html = page_html(item, pages, store.source,
+                             history_panel=None if format == "pdf" else history.panel(versions, pages, item.number),
                              chat_link=None if format == "pdf" else lambda ref: message_link(versions,ref)[0])
             delta = changes(versions, item.number)
         if format == "pdf":
