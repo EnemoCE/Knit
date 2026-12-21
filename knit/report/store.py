@@ -214,11 +214,12 @@ class Store:
             """, (self.book, ref[1:])).fetchone()
             if not row:
                 raise ValueError(f"Источник {ref} не существует")
-            paper = self.db.execute("""SELECT title,authors,year,journal,doi,url,abstract,source,accessed
+            paper = self.db.execute("""SELECT title,authors,year,journal,doi,url,abstract,source,accessed,full
                 FROM chat_papers WHERE book=? AND num=?""",(self.book,ref[1:])).fetchone()
             if paper:
                 metadata = dict(zip(("title","authors","year","journal","doi","url","abstract","source","accessed"),
-                                    (v or "" for v in paper)))
+                                    (v or "" for v in paper[:-1])))
+                metadata["full"] = bool(paper[-1])
             name, version, ref = row
             metadata["name"] = name
             body = self._body(name, version)

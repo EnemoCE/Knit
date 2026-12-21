@@ -85,7 +85,8 @@ class Findings(unittest.IsolatedAsyncioTestCase):
             call = write(body)
             call["args"]["title"] = findings.TITLE
             return call
-        model = Model(section(BOTH), section("- Ссылка пропала"), section(FIRST), "Добавлено")
+        model = Model(section(BOTH), section("- Ссылка пропала"),
+                      section('- <src ref="d1" q="Статистика">Две выборки</src> отличаются.'), "Добавлено")
         await editor.edit(self.s, model, self.refs, "edit", wishes="Короче")
         prefs = model.requests[0][1]["content"]
         self.assertIn("Короче", prefs)

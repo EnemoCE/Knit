@@ -53,7 +53,7 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         opening = dict(name="open_source", args={"ref":"d1"}, id="open")
         finish = dict(name="finish", args={"summary":"Проверено"}, id="done")
         model = Model(opening, write('<src ref="s9.2">Нет</src>'),
-                      write('<src ref="d1">Факт</src>'), finish)
+                      write('<src ref="d1" q="private notes">Факт</src>'), finish)
         version = await edit(self.store, model, self.pair("first"), "op")
         await edit(self.store, Model(write("Другая версия", "sec-1"), "Готово"),
                    self.pair("second"), "op2")
