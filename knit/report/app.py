@@ -76,9 +76,9 @@ async def offer_regeneration(address, message_id, steps):
 @cl.on_chat_start
 async def start():
     with closing(Store()) as store:
-        await spend.show_settings(store)
+        await model_options.show_settings(store)
         await model_options.refresh_catalog()
-        await spend.show_settings(store)
+        await model_options.show_settings(store)
 
 
 @cl.on_chat_resume
@@ -86,7 +86,7 @@ async def resume(thread):
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
         await model_options.refresh_catalog()
-        await spend.show_settings(store, number)
+        await model_options.show_settings(store)
         last = store.history(number)[-2:]
         if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
             steps = thread["steps"]
@@ -130,8 +130,6 @@ async def respond(store, session, ref, client, previous=None):
     except spend.BudgetReached as exc:
         await cl.Message(content=str(exc)).send()
         return
-    finally:
-        await spend.show_settings(store, session)
     if error:
         reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
                          if error == "length" else
@@ -165,7 +163,6 @@ async def update_title(session, thread_id):
         except spend.BudgetReached:
             return
         if changed:
-            await spend.show_settings(store, session)
             # The native sidebar refetches its first page on first_interaction.
             await cl.context.emitter.emit("first_interaction",
                                           {"thread_id": thread_id, "interaction": "title-ready"})
@@ -224,7 +221,7 @@ async def options(values):
     with closing(Store()) as store:
         try:
             k = float(values["batch"])
-            if not k.is_integer() or k < 1:
+            if k not in (1, 2, 3, 5):
                 raise ValueError
             unknown = model_options.update(store, values)
             if unknown:
@@ -233,5 +230,5 @@ async def options(values):
             report_queue.schedule(store)
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ")) else
-                             "Укажите число обменов от 1, без дробной части.").send()
-        await spend.show_settings(store, session_for(store, cl.context.session.thread_id))
+                             "Выберите частоту обновления отчёта из списка.").send()
+        await model_options.show_settings(store)

@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue
+from . import report_queue as queue, spend
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
 from .store import Store
@@ -20,17 +20,25 @@ from .versions import Versions
 _printing = asyncio.Semaphore(1)
 
 
-def status(store):
+def status(store, thread=None):
     opts = queue.preferences(store)
-    v = Versions(store)
+    Versions(store)
     latest = store.db.execute("SELECT max(number) FROM report_versions WHERE book=?", (store.book,)).fetchone()[0]
     row = store.db.execute("SELECT outcome FROM editor_runs WHERE book=? ORDER BY rowid DESC LIMIT 1",
                            (store.book,)).fetchone()
     state = row[0] if row else "idle"
-    available = not opts["enabled"] and opts["offer"] and not opts["dismissed"]
+    available = not opts["enabled"] and opts["offer"]
+    if thread is not None:
+        row = store.db.execute("""SELECT session FROM chat_threads WHERE book=? AND id=?
+              AND NOT EXISTS(SELECT 1 FROM report_dismissals WHERE book=? AND thread_id=?)""",
+              (store.book,thread,store.book,thread)).fetchone()
+        available = available and bool(row)
+    else:
+        row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state,
                 enabled=bool(opts["enabled"]), batch=opts["batch"],
-                suggest=bool(available and next(queue.pending(store), None)))
+                suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
+                    for _,pair,_ in queue.pending(store))))
 
 
 def changes(versions, number):
@@ -76,24 +84,35 @@ def install(app):
 
     routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
 
-    @routes.get("/knit/status")
-    async def current():
+    @routes.get("/knit/spending")
+    async def spending(thread: str = ""):
+        from .sidebar import session_for
         with closing(Store()) as store:
-            return status(store)
+            chat = spend.chat_costs(store, session_for(store, thread))
+        data = await asyncio.to_thread(spend.refresh)
+        return spend.card(data, chat)
+
+    @routes.get("/knit/status")
+    async def current(thread: str = ""):
+        with closing(Store()) as store:
+            return status(store,thread)
 
     @routes.post("/knit/{action}")
-    async def control(action: str):
+    async def control(action: str, thread: str = ""):
         with closing(Store()) as store:
             if action == "start":
                 queue.configure(store, start=True)
                 queue.schedule(store)
             elif action == "dismiss":
-                queue.configure(store, dismiss=True)
+                queue.preferences(store)
+                with store.db:
+                    store.db.execute("""INSERT OR IGNORE INTO report_dismissals
+                        SELECT book,id FROM chat_threads WHERE book=? AND id=?""",(store.book, thread))
             elif action == "retry":
                 queue.schedule(store)
             else:
                 raise HTTPException(404)
-            return status(store)
+            return status(store,thread)
 
     @routes.get("/knit/source")
     async def source(anchor: str):

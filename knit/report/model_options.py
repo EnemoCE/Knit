@@ -68,3 +68,23 @@ def tab(store):
         Switch(id="reset_model", label="Вернуть по умолчанию", initial=False,
                description="Применится при сохранении настроек.")
     ])
+
+
+async def show_settings(store):
+    import chainlit as cl
+    from chainlit.input_widget import Select, Switch, Tab
+    from .report_queue import preferences
+
+    opts = preferences(store)
+    choices = {"после каждого ответа": "1", "после каждых 2 ответов": "2",
+               "после каждых 3 ответов": "3", "после каждых 5 ответов": "5"}
+    initial = str(opts["batch"])
+    if initial not in choices.values():
+        choices[f"после каждых {initial} ответов"] = initial
+    report = Tab(id="report", label="Отчёт", inputs=[
+        Switch(id="offer", label="Предлагать вести отчёт в новых чатах", initial=bool(opts["offer"]),
+               description="После первого ответа Knit спросит, вести ли отчёт по этому разговору"),
+        Select(id="batch", label="Частота обновления отчёта", items=choices, initial_value=initial,
+               description="Реже — дешевле, но отчёт отстаёт от разговора")
+    ])
+    await cl.ChatSettings([report, tab(store)]).send()

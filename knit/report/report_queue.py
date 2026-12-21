@@ -19,22 +19,24 @@ def preferences(store):
     setup(store)
     store.db.execute("""CREATE TABLE IF NOT EXISTS report_options(
         book TEXT PRIMARY KEY, enabled INTEGER DEFAULT 0, offer INTEGER DEFAULT 1,
-        batch INTEGER DEFAULT 1, catch_up INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0)""")
+        batch INTEGER DEFAULT 1, catch_up INTEGER DEFAULT 0)""")
+    store.db.execute("""CREATE TABLE IF NOT EXISTS report_dismissals(
+        book TEXT, thread_id TEXT, PRIMARY KEY(book, thread_id))""")
     with store.db:
         store.db.execute("INSERT OR IGNORE INTO report_options(book) VALUES(?)", (store.book,))
-    return dict(zip(("enabled", "offer", "batch", "catch_up", "dismissed"), store.db.execute(
-        "SELECT enabled,offer,batch,catch_up,dismissed FROM report_options WHERE book=?",
+    return dict(zip(("enabled", "offer", "batch", "catch_up"), store.db.execute(
+        "SELECT enabled,offer,batch,catch_up FROM report_options WHERE book=?",
         (store.book,)).fetchone()))
 
 
-def configure(store, *, batch=None, offer=None, start=False, dismiss=False):
+def configure(store, *, batch=None, offer=None, start=False):
     preferences(store)
     if batch is not None and (type(batch) is not int or batch < 1):
         raise ValueError("K должно быть положительным целым числом")
     with store.db:
         store.db.execute("""UPDATE report_options SET batch=coalesce(?,batch), offer=coalesce(?,offer),
-            enabled=max(enabled,?), dismissed=max(dismissed,?) WHERE book=?""",
-            (batch, offer, start, dismiss, store.book))
+            enabled=max(enabled,?) WHERE book=?""",
+            (batch, offer, start, store.book))
         if start:
             store.db.execute("""UPDATE report_options SET catch_up=(
                 SELECT coalesce(max(rowid),0) FROM chat_messages WHERE book=? AND role='assistant'

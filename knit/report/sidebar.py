@@ -35,14 +35,14 @@ def setup_sidebar():
     lang["navigation"]["newChat"] = dict(button="Новый чат", dialog=dict(
         title="Начать новый чат?", description="Текущий чат останется в списке слева.",
         tooltip="Новый чат"))
-    lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить", reset="Сбросить")
+    lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить", reset="Вернуть как было")
     history = lang["threadHistory"]
     history["sidebar"].update(title="Чаты", empty="Чаты не найдены",
                               filters=dict(search="Поиск", placeholder="Поиск по чатам…"),
                               timeframes=dict(today="Сегодня", yesterday="Вчера",
                                               previous7days="За неделю", previous30days="За месяц"))
     history["sidebar"]["actions"].update(open="Открыть панель", close="Свернуть панель")
-    lang["chat"]["settings"].update(title="Настройки Knit", customize="Отчёт и расходы")
+    lang["chat"]["settings"].update(title="Настройки Knit", customize="Отчёт и модели")
     history["thread"]["menu"]["rename"] = "Переименовать"
     history["thread"]["actions"]["rename"] = dict(
         title="Переименовать чат", description="Введите новое название.",

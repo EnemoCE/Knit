@@ -62,3 +62,15 @@ class ReportPage(unittest.TestCase):
             r = self.client.get("/report/local?version=1&format=pdf")
             self.assertEqual(r.content,b"%PDF")
             self.assertIn("Есть данные",pdf.call_args.args[0])
+
+    def test_new_chat_offer_and_dismissal_are_local_to_thread(self):
+        with closing(Store()) as store:
+            for thread in ("first", "second"):
+                n=store.new_session(thread)
+                store.ask(n,"Вопрос")
+                store.local_reply(n,"Ответ")
+        self.assertFalse(self.client.get("/knit/status").json()["suggest"])
+        self.assertTrue(self.client.get("/knit/status?thread=first").json()["suggest"])
+        self.client.post("/knit/dismiss?thread=first",headers={"origin":"http://localhost","x-knit":"1"})
+        self.assertFalse(self.client.get("/knit/status?thread=first").json()["suggest"])
+        self.assertTrue(self.client.get("/knit/status?thread=second").json()["suggest"])

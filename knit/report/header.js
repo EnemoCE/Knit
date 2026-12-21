@@ -7,7 +7,7 @@
   const offer = document.createElement('section');
   offer.id = "knit-offer";
   offer.hidden = true;
-  offer.innerHTML = '<b>Вести отчёт?</b><p>Редактор обработает завершённые обмены всех чатов этой тетради и будет добавлять новые. Вызовы модели оплачиваются отдельно.</p><button id="knit-begin">Вести отчёт</button><button id="knit-later">Не сейчас</button>';
+  offer.innerHTML = '<b>Вести отчёт?</b><p>Редактор обработает вопросы и ответы из всех чатов этой тетради и будет добавлять новые. Вызовы модели оплачиваются отдельно.</p><button id="knit-begin">Вести отчёт</button><button id="knit-later">Не сейчас</button>';
   const style = document.createElement("style");
   style.textContent = `
     #delete-thread,#thread-history > .alert[role="status"].bg-blue-50 {display:none}
@@ -30,6 +30,8 @@
   document.head.append(style);
   document.body.append(panel, offer);
   let state = {}, manual = false, muted = false, inFlight = false;
+  const threadId = ()=>location.pathname.match(/^\/thread\/([^/]+)/)?.[1] || "";
+  let currentThread = threadId();
   const button = document.createElement("button");
   button.id = "knit-report";
   button.textContent = "Отчёт";
@@ -54,7 +56,7 @@
     hint.hidden = !!state.version;
     hint.textContent = failed ? "Не удалось обновить отчёт. Проверьте модель и повторите." :
       state.state==="running" ? "Модель готовит первую версию. Можно продолжать чат." :
-      "Первая версия появится после содержательного обмена.";
+      "Первая версия появится после содержательного ответа.";
     frame.hidden = !state.version;
     if (!panel.hidden) toggle(true);
   }
@@ -63,10 +65,15 @@
     if (!post && (inFlight || document.hidden)) return;
     if (post) inFlight = true;
     try {
-      const r = await fetch("/knit/"+action, {method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"}});
+      const thread = threadId();
+      if (currentThread !== thread) {
+        currentThread=thread;
+        manual=muted=false;
+      }
+      const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"}});
       if(!r.ok) throw Error();
       const next = await r.json();
-      if(post || !inFlight) apply(next);
+      if(thread===threadId() && (post || !inFlight)) apply(next);
       if(action==="start") toggle(true);
     } catch {
       if(post) window.alert("Не удалось связаться с Knit. Обновите страницу и повторите.");
@@ -74,12 +81,101 @@
   }
   button.onclick = ()=> {
     if(state.enabled) toggle(panel.hidden);
-    else {muted = false;manual = !offer.hidden ? false : true;offer.hidden = !manual}
+    else {muted = false;manual = offer.hidden; muted = !manual; offer.hidden = !manual}
   };
   panel.querySelector("#knit-close").onclick = ()=>toggle(false);
   retry.onclick=()=>sync("retry");
   offer.querySelector("#knit-begin").onclick = ()=>{if(!inFlight)sync("start")};
   offer.querySelector("#knit-later").onclick = ()=>{manual=false;muted=true;offer.hidden=true;sync("dismiss")};
+  const spending = document.createElement('button');
+  spending.id = "knit-spending";
+  spending.textContent = "Расходы";
+  spending.setAttribute("aria-haspopup","dialog");
+  const card = document.createElement("dialog");
+  card.id = "knit-costs";
+  card.setAttribute("aria-labelledby","knit-costs-title");
+  card.innerHTML = '<header><h2 id="knit-costs-title">Расходы</h2><button type="button">Закрыть</button></header><div></div>';
+  card.querySelector("button").onclick = ()=>card.close();
+  card.onclick = e=>{
+    if(e.target!==card) return;
+    const r=card.getBoundingClientRect();
+    if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)card.close();
+  };
+  document.body.append(card);
+  const number = new Intl.NumberFormat("ru-RU",{minimumFractionDigits:2, maximumFractionDigits:2});
+  const money = n=>number.format(n)+" ₽";
+  function expense(parent,label,cost,details) {
+    if(cost==null || (cost<=0 && !["Потрачено всего","На счёте осталось"].includes(label)))return;
+    const group = document.createElement(details?"details":"div");
+    const line = document.createElement(details?"summary":"div");
+    const value = document.createElement("span");
+    value.textContent=money(cost);
+    line.className="cost-line";
+    line.append(label,value);
+    group.append(line);
+    if(details)details(group);
+    parent.append(group);
+  }
+  spending.onclick = async()=>{
+    const body = card.querySelector("div");
+    body.textContent = "Загружаем…";
+    card.showModal();
+    try {
+      const thread = threadId();
+      const r = await fetch("/knit/spending?thread="+encodeURIComponent(thread),{cache:"no-store"});
+      if(!r.ok)throw Error();
+      const d = await r.json();
+      body.replaceChildren();
+      expense(body,"Потрачено всего",d.total,d.total>0 && (group=>{
+        expense(group,"разговоры",d.conversations);
+        expense(group,"отчёты",d.reports);
+        expense(group,"проверки качества",d.tests,tests=>{
+          for(const [name,value] of Object.entries(d.stages))expense(tests,name,value);
+        });
+      }));
+      expense(body,"Этот чат",d.chat.chat,group=>{
+        expense(group,"ответы",d.chat.assistant);
+        expense(group,"отчёт",d.chat.editor);
+        expense(group,"название",d.chat.title);
+      });
+      expense(body,"На счёте осталось",d.balance);
+      function note(text) {
+        const p=document.createElement("p");
+        p.textContent=text;
+        body.append(p);
+      }
+      if(d.extra>0)note("возможно, списано ещё до "+money(Math.ceil(d.extra*100)/100));
+      if(d.limit) note("использовано "+Math.floor(d.total/d.limit*100)+" % предела в "+d.limit.toLocaleString("ru-RU")+" ₽");
+    } catch {body.textContent="Не удалось загрузить расходы. Откройте карточку ещё раз."}
+  };
+  style.textContent += `
+    #knit-spending {font-size:14px;padding:7px 10px;border-radius:9px;cursor:pointer}
+    #knit-spending:hover {background:#8882}
+    #knit-costs {position:fixed;inset:0;margin:auto;padding:20px 24px 24px;max-height:85dvh;
+      overflow:auto;width:min(410px,94vw);background:#fff;color:#242433;
+      border-radius:18px;border:1px solid #8884;box-shadow:0 12px 50px #0002;font-size:15px}
+    .dark #knit-costs,.dark #knit-offer {background:#252526;color:#fafafa}
+    #chat-settings [role="tabpanel"] {gap:12px}
+    #chat-settings [role="tabpanel"] input {height:34px}
+    #chat-settings [role="tabpanel"] [role="combobox"] {min-height:34px;height:auto}
+    #knit-costs::backdrop {background:#12132252}
+    #knit-costs header {display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+    #knit-costs h2 {font-size:20px;font-weight:650;letter-spacing:-.4px}
+    #knit-costs button {padding:6px 10px;color:inherit;font-size:14px;background:#8882;cursor:pointer;border-radius:8px}
+    #knit-costs .cost-line {display:grid;grid-template-columns:1fr auto 12px;gap:8px;align-items:center;
+       padding:11px 0;font-weight:500;line-height:1.35}
+    #knit-costs .cost-line span {font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+    #knit-costs summary {cursor:pointer;list-style:none}
+    #knit-costs summary::-webkit-details-marker {display:none}
+    #knit-costs summary:after {content:"▸";opacity:.65}
+    #knit-costs details[open] > summary:after {content:"▾"}
+    #knit-costs > div > details {border-bottom:1px solid #8883}
+    #knit-costs details[open] {padding-bottom:6px}
+    #knit-costs details > :not(summary) {margin-left:14px}
+    #knit-costs details > :not(summary) .cost-line {padding:6px 0;font-weight:400;font-size:14px;opacity:.85}
+    #knit-costs p {font-size:13px;line-height:1.5;margin:6px 0 0;opacity:.73}
+    @media(max-width:540px){#knit-spending,#knit-report {font-size:12px;padding:6px 4px}}
+  `;
   let focus = location.hash.startsWith("#knit-") ? location.hash.slice(6) : "";
   function highlight(id) {
     const el = document.getElementById(id) || document.getElementById("step-"+id);
@@ -96,7 +192,7 @@
     const logo=document.querySelector("#welcome-screen img.logo");
     if (logo && logo.alt!=="Knit") logo.alt="Knit";
     const toolbar=document.querySelector("#readme-button")?.parentElement;
-    if(toolbar && !button.isConnected)toolbar.prepend(button);
+    if(toolbar && !button.isConnected)toolbar.prepend(spending,button);
     if(focus && highlight(focus)) focus="";
   }
   new MutationObserver(renderHeader).observe(document.body,{childList:true,subtree:true});
