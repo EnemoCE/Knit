@@ -159,7 +159,7 @@ async def respond(store, session, ref, client, previous=None):
                                       show=show_tool,
                                       replace_ref=previous.payload["ref"] if previous else None)
     except spend.BudgetReached as exc:
-        await cl.Message(content="Проверьте лимит у администратора." if accounts.enabled() else str(exc)).send()
+        await cl.Message(content=spend.message(exc)).send()
         return
     if error:
         reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
@@ -208,12 +208,12 @@ async def on_message(message):
         return
     question = local_question(message.content)
     try:
+        if question is None:
+            spend.check()
         with closing(Store()) as options_store:
             client = model_client(model_options.choice(options_store).assistant) if question is None else None
-        if client:
-            spend.check()
     except spend.BudgetReached as exc:
-        await cl.Message(content="Проверьте лимит у администратора." if accounts.enabled() else str(exc)).send()
+        await cl.Message(content=spend.message(exc)).send()
         return
     except RemoteDisabled as exc:
         await cl.Message(content=str(exc)).send()

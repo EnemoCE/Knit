@@ -247,6 +247,10 @@ async def step(store, client, messages, info, state, ref):
         elif (combined and combined.invalid_tool_calls) or (not calls and (
                 finish == "tool_calls" or not text.strip() or "<tool_call>" in text)):
             error = "invalid_response"
+    except spend.BudgetReached:
+        error = "budget"
+        usage = {"cost": 0}
+        raise
     except asyncio.CancelledError:
         error = "cancelled"
         raise

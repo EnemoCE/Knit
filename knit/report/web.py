@@ -136,7 +136,8 @@ def install(app):
         from .spend_card import card
         totals = spend.card(data,chat)
         if accounts.enabled():
-            totals["limit"] = None
+            totals["limit"] = accounts.budget.rubles(accounts.owner().budget_kopecks)
+            totals["personal"] = True
         return HTMLResponse(card(totals),headers={"Cache-Control":"no-store"})
 
     @routes.get("/knit/status")

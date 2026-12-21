@@ -107,6 +107,29 @@ class BudgetReached(RuntimeError):
     pass
 
 
+class UserBudgetReached(BudgetReached):
+    """Safe to display to the current account without exposing the server balance."""
+
+
+def message(error):
+    if os.getenv("KNIT_AUTH") == "1" and not isinstance(error, UserBudgetReached):
+        return "Общий лимит недоступен. Обратитесь к администратору."
+    return str(error)
+
+
+def check_account():
+    from . import accounts
+    actor = accounts.owner()
+    limit = accounts.budget.rubles(actor.budget_kopecks)
+    if limit is None:
+        return
+    data = summarize([actor.path]) if actor.path.is_file() else {}
+    used = Decimal(str(data.get("total_rub", 0))) + Decimal(str(data.get("reserve_rub", 0)))
+    if used >= limit:
+        raise UserBudgetReached(f"Лимит аккаунта исчерпан. С учётом резерва использовано {used:.2f} ₽ "
+                                f"из {limit:.2f} ₽. Попросите администратора увеличить лимит.")
+
+
 _warned = set()
 
 
@@ -116,6 +139,8 @@ def check():
     except ArithmeticError:
         raise BudgetReached("Проверьте KNIT_BUDGET_RUB, нужна сумма в рублях.") from None
     try:
+        if os.getenv("KNIT_AUTH") == "1":
+            check_account()
         data = refresh()
     except (sqlite3.Error, OSError) as exc:
         raise BudgetReached("Нельзя проверить расход. Проверьте журналы в runs и повторите запрос.") from exc

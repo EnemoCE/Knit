@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from . import budget
 from .origin import registration_open
 
 _session = ContextVar("knit_account", default=None)
@@ -55,6 +56,7 @@ class Owner:
     path: Path
     book: str
     admin: bool
+    budget_kopecks: int | None = None
 
 
 def owner():
@@ -71,6 +73,7 @@ class Accounts:
     def __init__(self):
         if not enabled() or len(os.getenv("CHAINLIT_AUTH_SECRET", "").strip()) < 32:
             raise RuntimeError("Для KNIT_AUTH=1 нужен CHAINLIT_AUTH_SECRET длиной от 32 символов")
+        budget.default()
         self.legacy = Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve()
         self.root = self.legacy.with_name(self.legacy.name + ".accounts")
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -90,6 +93,8 @@ class Accounts:
                 CREATE INDEX IF NOT EXISTS attempts_bucket ON attempts(bucket,ts);
             """)
             db.execute("BEGIN IMMEDIATE")
+            if "budget_kopecks" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+                db.execute("ALTER TABLE accounts ADD COLUMN budget_kopecks INTEGER")
             if not db.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
                 email = email_address(os.getenv("KNIT_ADMIN_EMAIL", ""))
                 if not email:
@@ -193,7 +198,7 @@ class Accounts:
             row = db.execute("""SELECT * FROM accounts WHERE uid=? AND revision=?
                 AND confirmed=1 AND blocked=0""", (uid, revision)).fetchone()
             if row:
-                return Owner(subject, self.path(row), row["book"], bool(row["admin"]))
+                return Owner(subject, self.path(row), row["book"], bool(row["admin"]), row["budget_kopecks"])
 
     def logout(self, subject):
         with self.db() as db:
@@ -215,9 +220,17 @@ class Accounts:
                 db.execute("DELETE FROM tickets WHERE uid=?", (uid,))
             return bool(changed.rowcount)
 
+    def set_budget(self, subject, uid, amount):
+        actor = self.lookup(subject)
+        if not actor or not actor.admin:
+            return False
+        value = budget.parse(amount) if amount.strip() else None
+        with self.db() as db:
+            return bool(db.execute("UPDATE accounts SET budget_kopecks=? WHERE uid=?", (value, uid)).rowcount)
+
     def users(self):
         with self.db() as db:
-            rows = db.execute("""SELECT email,uid,confirmed,blocked,admin,legacy,created,last_login
+            rows = db.execute("""SELECT email,uid,confirmed,blocked,admin,legacy,created,last_login,budget_kopecks
                                FROM accounts ORDER BY created,rowid""").fetchall()
         for row in rows:
             path = self.path(row)

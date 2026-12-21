@@ -19,7 +19,7 @@ from markdown_it import MarkdownIt
 from starlette.requests import HTTPConnection
 
 from . import origin as site
-from . import Accounts, _session, email_address, owner, password_ok
+from . import budget, Accounts, _session, email_address, owner, password_ok
 from .. import dashboard
 from ..store import Store
 
@@ -161,7 +161,7 @@ def form(path, notice=""):
 def admin_page(accounts, admin):
     body = ('<form method="post">' + EMAIL + '<button name="action" value="invite">Пригласить</button>'
             '</form><table><tr><th>Почта</th><th>Подтверждена</th><th>Создан</th>'
-            '<th>Вход</th><th>Чаты</th><th>Расходы</th><th>Управление</th></tr>')
+            '<th>Вход</th><th>Чаты</th><th>Расходы</th><th>Лимит, ₽</th><th>Управление</th></tr>')
     for row in accounts.users():
         label = escape(row["email"]) + (" · админ" if row["admin"] else "")
         if row["blocked"]:
@@ -180,12 +180,19 @@ def admin_page(accounts, admin):
                 else:
                     commands.append(("invite", "Пригласить снова"))
         buttons = "".join(f'<button name="action" value="{key}">{text}</button>' for key, text in commands)
+        amount = budget.rubles(row["budget_kopecks"])
+        value = "" if row["budget_kopecks"] is None else str(amount)
+        hint = "Общий" if amount is None else str(amount)
         body += f"""<tr><td>{label}</td><td>{'да' if row['confirmed'] else 'нет'}</td>
         <td>{row['created']}</td><td>{row['last_login'] or '—'}</td><td>{row['chats']}</td>
-        <td>{row['cost']:.2f} ₽</td><td><form method="post">
+        <td>{row['cost']:.2f} ₽</td>
+        <td><form method="post"><input type="hidden" name="uid" value="{row['uid']}">
+        <input aria-label="Лимит для {escape(row['email'])}" name="amount" type="number" step="0.01"
+            min="0" style="min-width:100px" placeholder="{hint}" value="{value}">
+        <button name="action" value="budget">Сохранить</button></form></td><td><form method="post">
         <input type="hidden" name="uid" value="{row['uid']}">
         <input type="hidden" name="email" value="{escape(row['email'])}">{buttons}</form></td></tr>"""
-    body += '</table><nav><a href="/">К чатам</a><a href="/dashboard">Моя статистика</a></nav>'
+    body += '</table><small>Пустое поле возвращает лимит по умолчанию. Ноль отключает платные запросы.</small><nav><a href="/">К чатам</a><a href="/dashboard">Моя статистика</a></nav>'
     if accounts.demo:
         body += ("<h2>Письма для локальной проверки</h2>"
                  "<p>Для сброса пароля без SMTP используйте локальную консоль сервера.</p>")
@@ -293,6 +300,13 @@ def install(app):
             if not accounts.limit(actor.subject, inputs(data)[0], "admin-" + action):
                 raise HTTPException(429)
             await deliver(request, tasks, inputs(data)[0], action)
+        elif action == "budget":
+            try:
+                if "amount" not in data or not accounts.set_budget(
+                        actor.subject, str(data.get("uid", "")), str(data["amount"])):
+                    raise HTTPException(400)
+            except ValueError as exc:
+                raise HTTPException(400, detail=str(exc)) from None
         elif not accounts.change(actor.subject, str(data.get("uid", "")), action):
             raise HTTPException(400)
         return RedirectResponse("/admin", 303)

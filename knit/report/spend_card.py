@@ -52,6 +52,8 @@ def card(totals):
     if extra and extra > 0:
         html += f"<p>возможно, списано ещё до {_money(extra, upper=True)}</p>"
     limit = _amount(totals.get("limit"))
-    if limit and limit > 0 and total is not None and 2 * total >= limit:
+    if totals.get("personal") and limit is not None:
+        html += f"<p>Лимит аккаунта · {_money(limit, compact=True)}</p>"
+    elif limit and limit > 0 and total is not None and 2 * total >= limit:
         html += f"<p>использовано {int(100 * total / limit)} % предела в {_money(limit, compact=True)}</p>"
     return html

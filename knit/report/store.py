@@ -37,7 +37,7 @@ class Store:
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
         self.track_spend = str(path) != ":memory:" and (
-            personal or Path("runs").resolve() in path.resolve().parents or
+            accounts.enabled() or Path("runs").resolve() in path.resolve().parents or
             path.resolve() == Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve())
         self.book = book or os.getenv("KNIT_BOOK", "default")
         self.memory = Memory(path, self.book)
