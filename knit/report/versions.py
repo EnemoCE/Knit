@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, replace
 
-from .markup import ADDRESS, Fragment, parse
+from .markup import ADDRESS, TAG, Fragment, parse
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,11 @@ class Report:
     title: str
     sections: tuple[Section, ...]
 
+    def __post_init__(self):
+        for title in [self.title, *(s.title for s in self.sections)]:
+            if not title.strip() or len(title.splitlines()) != 1 or TAG.search(title):
+                raise ValueError("Нужен непустой заголовок в одну строку без тегов src")
+
     @classmethod
     def from_editor(cls, markdown):
         """Read an editor export, including the initial editor-probe report."""
@@ -29,8 +34,10 @@ class Report:
         parts = re.split(r"^## \[(sec-[1-9][0-9]*)\] ([^\n]+)\n", rest, flags=re.M)
         if parts[0].strip():
             raise ValueError("Нужен заголовок раздела с ID")
-        sections = tuple(Section(parts[i+1], parts[i+2].rstrip("\n"), parts[i])
+        sections = tuple(Section(parts[i + 1], parts[i + 2].rstrip("\n"), parts[i])
                          for i in range(1, len(parts), 3))
+        if len({s.id for s in sections}) != len(sections):
+            raise ValueError("Повтор ID раздела")
         return cls(title[2:], sections)
 
     def render(self, source=None):
@@ -50,7 +57,7 @@ class Version:
     operation: str
     change: str
     triggers: tuple[str, ...]
-    cost: float
+    cost_rub: float
     elapsed_ms: int
     created: str
     fragments: tuple[Fragment, ...]
@@ -62,7 +69,7 @@ class Versions:
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS report_versions(
                 book TEXT, number INTEGER, snapshot TEXT, operation TEXT, digest TEXT,
-                change TEXT, triggers TEXT, cost REAL, elapsed_ms INTEGER, last_id INTEGER,
+                change TEXT, triggers TEXT, cost_rub REAL, elapsed_ms INTEGER, last_id INTEGER,
                 created TEXT DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(book,number), UNIQUE(book,operation));
             CREATE TABLE IF NOT EXISTS report_fragments(
@@ -75,7 +82,8 @@ class Versions:
         """Accept an address, saved Fragment, or the anchor of a reader link."""
         if isinstance(ref, Fragment):
             text, exchange = self.source(ref.ref)
-            if (hashlib.sha256(text.encode()).hexdigest() != ref.checksum or
+            if (ref.offset < 0 or ref.length != len(ref.text) or
+                    hashlib.sha256(text.encode()).hexdigest() != ref.checksum or
                     text[ref.offset:ref.offset + ref.length] != ref.text):
                 raise ValueError(f"Фрагмент {ref.ref} не совпадает с источником")
             return ref.text, exchange
@@ -92,7 +100,7 @@ class Versions:
 
     def get(self, number=None):
         row = self.db.execute("""
-            SELECT number,snapshot,operation,change,triggers,cost,elapsed_ms,created
+            SELECT number,snapshot,operation,change,triggers,cost_rub,elapsed_ms,created
             FROM report_versions WHERE book=? AND (? IS NULL OR number=?)
             ORDER BY number DESC LIMIT 1
         """, (self.book, number, number)).fetchone()
@@ -100,14 +108,14 @@ class Versions:
             if number is None:
                 return None
             raise ValueError(f"Версия {number} не существует")
-        number, raw, operation, change, triggers, cost, ms, created = row
+        number, raw, operation, change, triggers, cost_rub, ms, created = row
         data = json.loads(raw)
         report = Report(data["title"], tuple(Section(**s) for s in data["sections"]))
         fragments = self.db.execute("""
             SELECT ref,offset,length,text,checksum FROM report_fragments
             WHERE book=? AND number=? ORDER BY ordinal
         """, (self.book, number))
-        return Version(number, report, operation, change, tuple(json.loads(triggers)), cost,
+        return Version(number, report, operation, change, tuple(json.loads(triggers)), cost_rub,
                        ms, created, tuple(Fragment(*r) for r in fragments))
 
     def history(self):
@@ -116,18 +124,18 @@ class Versions:
         return [self.get(n) for n, in rows]
 
     def diff(self, before, after):
-        """Changed section IDs mapped to (previous section, new section), including moves."""
+        """Map changed IDs to before/after (position, section) pairs. Missing sides are None."""
         left, right = [{s.id: (i, s) for i, s in enumerate(self.get(n).report.sections)}
                        for n in (before, after)]
-        return {key: (left.get(key, (None, None))[1], right.get(key, (None, None))[1])
+        return {key: (left.get(key), right.get(key))
                 for key in left | right if left.get(key) != right.get(key)}
 
-    def save(self, report, operation, change, triggers, cost=0, elapsed_ms=0, *, base=None):
+    def save(self, report, operation, change, triggers, cost_rub=0, elapsed_ms=0, *, base=None):
         """Assign new IDs inside the transaction. Retry with the original input."""
         if not operation.strip():
             raise ValueError("Нужен ID операции")
         triggers = tuple(triggers)
-        payload = [asdict(report), change, triggers, cost, elapsed_ms, base]
+        payload = [asdict(report), change, triggers, cost_rub, elapsed_ms, base]
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         # As in Notebook.save, resolve retries before checking the base revision.
         with self.db:
@@ -139,17 +147,17 @@ class Versions:
                 if old[1] != digest:
                     raise ValueError("Этот ID операции уже занят другим содержимым")
                 return self.get(old[0])
-            number, last_id = self.db.execute("""
-                SELECT number,last_id FROM report_versions WHERE book=?
+            number, last_id, prior = self.db.execute("""
+                SELECT number,last_id,snapshot FROM report_versions WHERE book=?
                 ORDER BY number DESC LIMIT 1
-            """, (self.book,)).fetchone() or (0, 0)
+            """, (self.book,)).fetchone() or (0, 0, None)
             if base is not None and base != number:
                 raise ValueError(f"Конфликт версий, актуальная версия {number}")
             for ref in triggers:
                 if not re.fullmatch(ADDRESS, ref) or not ref.startswith("s"):
                     raise ValueError("Причиной правки должна быть реплика")
                 self.source(ref)
-            available = {s.id for s in self.get(number).report.sections} if number else set()
+            available = {s["id"] for s in json.loads(prior)["sections"]} if prior else set()
             sections, fragments = [], []
             for section in report.sections:
                 if section.id == "new":
@@ -165,9 +173,9 @@ class Versions:
             number += 1
             self.db.execute("""
                 INSERT INTO report_versions(book,number,snapshot,operation,digest,change,
-                    triggers,cost,elapsed_ms,last_id) VALUES(?,?,?,?,?,?,?,?,?,?)
+                    triggers,cost_rub,elapsed_ms,last_id) VALUES(?,?,?,?,?,?,?,?,?,?)
             """, (self.book, number, json.dumps(asdict(snapshot), ensure_ascii=False),
-                  operation, digest, change, json.dumps(triggers), cost, elapsed_ms, last_id))
+                  operation, digest, change, json.dumps(triggers), cost_rub, elapsed_ms, last_id))
             self.db.executemany("""
                 INSERT INTO report_fragments(book,number,ordinal,ref,offset,length,text,checksum)
                 VALUES(?,?,?,?,?,?,?,?)
