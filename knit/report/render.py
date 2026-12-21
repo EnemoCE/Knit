@@ -11,19 +11,56 @@ from .markup import Citations, http_url, local_time, parse, reader_text
 _LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
 
 CITATION_JS = """
-document.addEventListener("click", event => {
-  const link = event.target.closest("a.citation");
-  if (!link) return;
-  const report = link.closest(".knit-report");
-  if (!report) return;
-  report.querySelectorAll(".highlight").forEach(row => row.classList.remove("highlight"));
-  if (!link.dataset.quote) return;
-  const row = report.querySelector("#" + link.dataset.quote);
-  if (!row) return;
-  row.closest("details").open = true;
-  row.classList.add("highlight");
-  requestAnimationFrame(() => row.scrollIntoView({block: "nearest"}));
-});
+(() => {
+  function reveal(target) {
+    if (!target?.closest(".knit-report")) return;
+    const chapter = target.querySelector(":scope > details.chapter");
+    if (chapter) chapter.open = true;
+    for (let box = target.closest("details"); box; box = box.parentElement.closest("details")) {
+      box.open = true;
+    }
+  }
+
+  document.addEventListener("click", event => {
+    const report = event.target.closest(".knit-report");
+    if (!report || event.defaultPrevented) return;
+    const control = event.target.closest("button[data-expand]");
+    if (control) {
+      report.querySelectorAll("section details").forEach(box => {
+        box.open = control.dataset.expand === "all";
+      });
+      return;
+    }
+    const link = event.target.closest('a[href^="#"]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    // Open ancestors before native anchor navigation, even on a repeated click.
+    reveal(document.getElementById(link.hash.slice(1)));
+    report.querySelectorAll(".highlight").forEach(row => row.classList.remove("highlight"));
+    if (!link.dataset.quote) return;
+    const row = report.querySelector("#" + link.dataset.quote);
+    if (!row) return;
+    reveal(row);
+    row.classList.add("highlight");
+    requestAnimationFrame(() => row.scrollIntoView({block: "nearest"}));
+  });
+
+  const openHash = () => reveal(document.getElementById(location.hash.slice(1)));
+  window.addEventListener("hashchange", openHash);
+  openHash();
+
+  window.addEventListener("beforeprint", () => {
+    document.querySelectorAll(".knit-report details:not([open])").forEach(box => {
+      box.dataset.printOnly = "";
+      box.open = true;
+    });
+  });
+  window.addEventListener("afterprint", () => {
+    document.querySelectorAll(".knit-report details[data-print-only]").forEach(box => {
+      box.open = false;
+      delete box.dataset.printOnly;
+    });
+  });
+})();
 """
 
 
@@ -53,7 +90,9 @@ def _render(version, source, demo, chat_link=None):
         parts.append('<div class="toc" role="navigation" aria-label="Оглавление"><b>Оглавление</b><ol>')
         for section in version.report.sections:
             parts.append(f'<li><a href="#{escape(section.id)}">{escape(citations.text(section.title))}</a></li>')
-        parts.append("</ol></div>")
+        parts.append('</ol><div class="fold-controls">'
+                     '<button type="button" data-expand="all">Развернуть всё</button>'
+                     '<button type="button" data-expand="none">Свернуть всё</button></div></div>')
     for section in version.report.sections:
         body, _ = parse(section.body, source, citations=citations)
         tokens = md.parse(body)
@@ -61,7 +100,8 @@ def _render(version, source, demo, chat_link=None):
             for token in block.children or ():
                 if token.type == "link_open":
                     token.attrs = _link_attrs(token.attrGet("href"), citations)
-        parts.append(f'<section id="{escape(section.id)}"><h2>{escape(citations.text(section.title))}</h2>')
+        parts.append(f'<section id="{escape(section.id)}"><details class="chapter" open>'
+                     f'<summary><h2>{escape(citations.text(section.title))}</h2></summary>')
         # Only a real top-level heading starts the final disclosure. A sample in
         # a code fence or block quote must not split the surrounding Markdown.
         split = next((i for i, t in enumerate(tokens) if t.type == "heading_open"
@@ -72,7 +112,7 @@ def _render(version, source, demo, chat_link=None):
             parts.append('<details class="more"><summary>Подробности</summary>')
             parts.append(md.renderer.render(tokens[split+3:], md.options, {}))
             parts.append('</details>')
-        parts.append("</section>")
+        parts.append("</details></section>")
     if citations.papers or citations.messages:
         parts.append(_sources(citations, chat_link))
     parts.append("</article>")
@@ -185,7 +225,16 @@ blockquote{border-left:3px solid #00ae99}
 .toc{font-size:.92em;line-height:1.55;margin:1.5em 0;break-inside:avoid}
 .toc ol{padding-left:1.5em;margin:.35em 0}
 .toc li::marker{color:#62677d}
-section{scroll-margin-top:1.5em}
+section,.citation{scroll-margin-top:1.5em}
+.fold-controls{display:flex;flex-wrap:wrap;gap:.45em 1.2em;margin-top:.7em}
+.fold-controls button{margin:0;padding:.3em 0;border:none;color:#5045ca;font-size:.92em}
+.chapter>summary{display:flex;align-items:baseline;gap:.6em;cursor:pointer;margin:1.6em 0 .85em}
+.chapter>summary::-webkit-details-marker{display:none}
+.chapter>summary::before{content:"";width:.46em;height:.46em;flex:none;
+ border:solid #686381;border-width:0 2px 2px 0;transform:translateY(-.16em) rotate(-45deg)}
+.chapter[open]>summary::before{transform:translateY(-.24em) rotate(45deg)}
+.chapter>summary:hover,.chapter>summary:hover::before{color:#5045ca;border-color:#5045ca}
+.chapter>summary h2{margin:0}
 table{width:100%;border-collapse:collapse;font-size:.87em;line-height:1.45}
 th,td{text-align:left;vertical-align:top;padding:.65em;border:1px solid #d8dced}
 th{background:#f0f1fc;color:#333964}
@@ -225,7 +274,9 @@ nav [aria-current] b,#sources strong{color:#5045ca}
  header{padding:0 0 7pt;gap:8pt}
  header svg{width:48pt}
  header span,.meta{font-size:9pt}
- button,header a,nav{display:none}
+ button,header a,nav,.fold-controls,.chapter>summary::before{display:none}
+ .chapter>summary{display:block;list-style:none;margin:1.1em 0 .45em}
+ summary{break-after:avoid;list-style:none}
  .layout{display:block;padding:10pt 0 0}
  .toc{font-size:9pt;margin:8pt 0;line-height:1.35}
  h1{font-size:20pt;margin:5pt 0 12pt}

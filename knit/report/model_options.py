@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import llm, settings
+from . import llm, settings, wishes
 
 _catalog = []
 _loaded = 0
@@ -36,10 +36,14 @@ def update(store, values):
             if len(value) > 256 or value.startswith("sk-") or value == os.getenv("KNIT_API_KEY"):
                 raise ValueError("Введите идентификатор модели, не ключ.")
         settings.save(data, assistant, None if editor == FOLLOW else editor)
+    settings.widget_save(data, values)
+    if "wishes" in values:
+        wishes.save(store,data.pop("wishes",""),general=True)
     with store.db:
         store.db.execute("INSERT OR REPLACE INTO model_preferences(book,choices) VALUES(?,?)",
                          (store.book, json.dumps(data)))
-    return [value for value in set(data.values()) if _catalog and settings.unknown(value, _catalog)]
+    return [value for value in {data.get("assistant"),data.get("editor")}
+            if value and _catalog and settings.unknown(value, _catalog)]
 
 
 async def refresh_catalog():
@@ -72,10 +76,12 @@ def tab(store):
 
 async def show_settings(store):
     import chainlit as cl
-    from chainlit.input_widget import Select, Switch, Tab
+    from chainlit.input_widget import Select, Switch, Tab, Tags, TextInput
     from .report_queue import preferences
 
     opts = preferences(store)
+    data = storage(store)
+    init = settings.widget_values(data)
     choices = {"после каждого ответа": "1", "после каждых 2 ответов": "2",
                "после каждых 3 ответов": "3", "после каждых 5 ответов": "5"}
     initial = str(opts["batch"])
@@ -85,6 +91,19 @@ async def show_settings(store):
         Switch(id="offer", label="Предлагать вести отчёт в новых чатах", initial=bool(opts["offer"]),
                description="После первого ответа Knit спросит, вести ли отчёт по этому разговору"),
         Select(id="batch", label="Частота обновления отчёта", items=choices, initial_value=initial,
-               description="Реже — дешевле, но отчёт отстаёт от разговора")
+               description="Реже — дешевле, но отчёт отстаёт от разговора"),
+        TextInput(id="wishes",label="Пожелания ко всем отчётам",initial=wishes.read(store,general=True),multiline=True,
+                  placeholder="Например, поясняй термины и выноси числа в таблицы")
     ])
-    await cl.ChatSettings([report, tab(store)]).send()
+    options = [Switch(id=settings.source_id(key),label=settings.SOURCE_LABELS.get(key,key),
+                      initial=on,description="Около 1,40 ₽ за поиск плюс токены модели" if key=="web" else None)
+               for key,on in settings.sources_read(data).items()]
+    options += [Tags(id="domains",label="Свои сайты",initial=init["domains"],
+                     description="Введите домен и нажмите Enter. Поиск по своим сайтам платный."),
+                Switch(id="reset_sources",label="Вернуть исходный список",initial=False,
+                       description="Ассистент ищет только во включённых источниках")]
+    from importlib.util import find_spec
+    tabs = [report, tab(store)]
+    if find_spec("knit.report.sources"):
+        tabs.append(Tab(id="sources",label="Источники поиска",inputs=options))
+    await cl.ChatSettings(tabs).send()
