@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Chainlit's built-in thread history backed only by the Knit journal."""
+import hashlib
 import json
 import os
 import uuid
@@ -29,11 +30,12 @@ def setup_sidebar():
     config.ui.description = "Knit — исследовательская тетрадь с поиском по литературе"
     config.ui.custom_meta_image_url = "/public/logo_light.svg"
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
-    (public / "knit-header.js").write_text("\n".join(
+    script = "\n".join(
         Path(__file__).with_name(filename).read_text(encoding="utf-8")
-        for filename in ("collapse.js","header.js")), encoding="utf-8")
+        for filename in ("collapse.js","header.js"))
+    (public / "knit-header.js").write_text(script, encoding="utf-8")
     config.ui.default_sidebar_state = "open"
-    config.ui.custom_js = "/public/knit-header.js"
+    config.ui.custom_js = "/public/knit-header.js?v=" + hashlib.sha256(script.encode()).hexdigest()[:12]
     # Chainlit 2.12 ships no Russian translation. Its default confirmation
     # incorrectly says that creating a new chat will erase the existing one.
     lang = config.load_translation("en-US")
