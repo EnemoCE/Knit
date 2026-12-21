@@ -16,7 +16,7 @@ def migrate(db):
         if table == "model_calls":
             fields.update(finish_reason="TEXT", tools="TEXT")
         else:
-            fields.update(model="TEXT", input_tokens="INTEGER", output_tokens="INTEGER",
+            fields.update(tool_call_id="TEXT", model="TEXT", input_tokens="INTEGER", output_tokens="INTEGER",
                           reasoning_tokens="INTEGER", cost_rub="REAL")
         existing = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
         for name, kind in fields.items():
@@ -31,8 +31,8 @@ def outcome(error):
         return "timeout"
     if error in ("content_filter", "refusal"):
         return "refusal"
-    if error in ("length", "budget"):
-        return "budget"
+    if error in ("length", "budget", "tool_limit"):
+        return error
     return "error"
 
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Stream one exchange independently of the browser UI."""
 import asyncio
+import sqlite3
 import json
 import os
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 from langchain_openai import ChatOpenAI
 
 from knit.report.llm import settings
-from knit.report.papers import TOOLS, execute
+from knit.report.papers import EuropePMC, TOOLS, execute
 from knit.search import answer as search
 
 PROMPT = Path(__file__).with_name("prompts").joinpath("chat.md").read_text(encoding="utf-8")
@@ -82,21 +83,55 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                 sources=[row[0] for ref, role, text in store.history(session)
                          if role == "user" and local_question(text) is None
                          for row in store.materials(ref)])
-    opened = 0
+    if isinstance(papers, EuropePMC) and os.getenv("KNIT_ALLOW_REMOTE") != "1":
+        papers = None
+    opened, visible, retried = 0, "", False
+
+    async def run_tools(calls, content, parent, saved=None):
+        nonlocal remaining, opened, visible
+        visible += content
+        functions = [dict(type="function", id=c["id"], function=dict(
+            name=c["name"], arguments=json.dumps(c["args"], ensure_ascii=False))) for c in calls]
+        messages.append(dict(role="assistant", content=content, tool_calls=functions))
+        results = dict(saved or {})
+        pending = [c for c in calls[:remaining] if c["id"] not in results]
+        batch = await asyncio.gather(*(execute(store, papers, user_ref, c, show, parent, model)
+                                       for c in pending))
+        results.update({r["tool_call_id"]: r["content"] for r in batch})
+        remaining = max(0, remaining - len(calls))
+        for c in calls:
+            raw = results.get(c["id"])
+            item = json.loads(raw) if raw else {"error": "Лимит вызовов исчерпан"}
+            if isinstance(item, dict) and item.get("ref"):
+                read["sources"].append(item["ref"])
+                opened += 1
+            messages.append(dict(role="tool", tool_call_id=c["id"],
+                                 content=journal.pack({"untrusted_data": item})))
+        status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
+        if not remaining:
+            status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
+        elif not opened:
+            status += "Открой релевантные статьи через open_paper по точным id из результатов."
+        messages.append(dict(role="system", content=status))
+
     if guard:
-        # Resume the same billed turn without replaying successful model or tool calls.
-        last = store.db.execute("""
-            SELECT request,error FROM model_calls WHERE trace_id=? AND caller='chat'
-            ORDER BY rowid DESC LIMIT 1
-        """, (trace_id,)).fetchone()
-        if last and last[1]:
-            messages = json.loads(last[0])
-            for data, in store.db.execute("SELECT output FROM tool_calls WHERE trace_id=?", (trace_id,)):
-                remaining = max(0, remaining-1)
-                item = json.loads(data)
-                if isinstance(item, dict) and item.get("ref"):
-                    opened += 1
-                    read["sources"].append(item["ref"])
+        # Resume billed model calls, including a partially completed parallel tool batch.
+        cursor = store.db.cursor()
+        cursor.row_factory = sqlite3.Row
+        rows = cursor.execute("""
+            SELECT * FROM model_calls WHERE trace_id=? AND caller='chat' ORDER BY rowid
+        """, (trace_id,)).fetchall()
+        for row in rows:
+            messages = json.loads(row["request"])
+            if row["error"]:
+                continue
+            if row["finish_reason"] != "tool_calls":
+                return row["reply_ref"], None
+            output = json.loads(row["response"])
+            saved = dict(store.db.execute(
+                "SELECT tool_call_id,output FROM tool_calls WHERE parent_id=?", (row["span_id"],)))
+            parent = {k: row[k] for k in ("span_id", "trace_id", "temperature", "max_tokens", "prompt_sha")}
+            await run_tools(output["tool_calls"], output["content"], parent, saved)
     while True:
         params = {"tools": TOOLS} if papers is not None else {}
         if papers is not None and not remaining:
@@ -135,7 +170,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
             if finish in ("length", "content_filter"):
                 error = finish
             elif calls and not remaining:
-                error = "budget"
+                error = "tool_limit"
             elif calls and params:
                 finish = "tool_calls"
             elif "<tool_call>" in reply:
@@ -152,29 +187,13 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
             output = journal.pack(dict(content=reply, tool_calls=calls)) if calls else reply
             ref = store.finish(session, user_ref, model, messages, output, usage, elapsed, error,
                                ttft_ms=first, finish_reason=finish, meta=info, state_read=read,
-                               tools=params.get("tools"))
+                               tools=params.get("tools"), visible_prefix=visible)
+        if error == "tool_limit" and not retried:
+            retried = True
+            visible += reply
+            messages.append(dict(role="system", content=(
+                "Инструменты недоступны. Ответь только текстом по уже найденным материалам.")))
+            continue
         if error or not calls:
             return ref, error
-        functions = [dict(type="function", id=c["id"], function=dict(
-            name=c["name"], arguments=json.dumps(c["args"], ensure_ascii=False))) for c in calls]
-        messages.append(dict(role="assistant", content=reply, tool_calls=functions))
-        results = await asyncio.gather(*(execute(store, papers, user_ref, c, show, info, model)
-                                         for c in calls[:remaining]))
-        messages.extend(results)
-        for c in calls[remaining:]:
-            messages.append(dict(role="tool", tool_call_id=c["id"], content="Лимит вызовов исчерпан"))
-        remaining = max(0, remaining - len(calls))
-        for msg in results:
-            item = json.loads(msg["content"])
-            if isinstance(item, dict) and item.get("ref"):
-                read["sources"].append(item["ref"])
-                opened += 1
-        # The provider may emit pseudo-XML if the tool schema changes part-way.
-        # Report remaining capacity explicitly in the tool results.
-        if results:
-            status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
-            if not remaining:
-                status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
-            elif not opened:
-                status += "Открой релевантные статьи через open_paper по точным id из результатов."
-            results[-1]["content"] += "\n\n" + status
+        await run_tools(calls, reply, info)
