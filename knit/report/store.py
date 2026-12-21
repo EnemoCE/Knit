@@ -76,6 +76,15 @@ class Store:
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
         journal.migrate(self.db)
+        # Keep citation data separate from immutable article text and quote offsets.
+        fields = {r[1] for r in self.db.execute("PRAGMA table_info(chat_papers)")}
+        for field in ("authors","year","journal","doi","abstract","source","accessed"):
+            if field not in fields:
+                try:
+                    self.db.execute(f"ALTER TABLE chat_papers ADD COLUMN {field} TEXT")
+                except sqlite3.OperationalError:
+                    if field not in {r[1] for r in self.db.execute("PRAGMA table_info(chat_papers)")}:
+                        raise
         if self.db.execute("""SELECT 1 FROM chat_sessions s LEFT JOIN chat_threads t USING(book,session)
                               WHERE s.book=? AND t.id IS NULL LIMIT 1""", (self.book,)).fetchone():
             self.migrate_threads()
@@ -186,6 +195,7 @@ class Store:
 
     def source(self, ref):
         """Return (original text, [(address, role, text), ...]) for the editor."""
+        metadata = {}
         if re.fullmatch(r"d[1-9][0-9]*", ref):
             row = self.db.execute("""
                 SELECT name,version,message FROM chat_documents
@@ -193,16 +203,22 @@ class Store:
             """, (self.book, ref[1:])).fetchone()
             if not row:
                 raise ValueError(f"Источник {ref} не существует")
+            paper = self.db.execute("""SELECT title,authors,year,journal,doi,url,abstract,source,accessed
+                FROM chat_papers WHERE book=? AND num=?""",(self.book,ref[1:])).fetchone()
+            if paper:
+                metadata = dict(zip(("title","authors","year","journal","doi","url","abstract","source","accessed"),
+                                    (v or "" for v in paper)))
             name, version, ref = row
+            metadata["name"] = name
             body = self._body(name, version)
         else:
             body = None
         row = self.db.execute(
-            "SELECT session,num,role,text FROM chat_messages WHERE book=? AND ref=?",
+            "SELECT session,num,role,text,created FROM chat_messages WHERE book=? AND ref=?",
             (self.book, ref)).fetchone()
         if not row:
             raise ValueError(f"Источник {ref} не существует")
-        session, num, role, text = row
+        session, num, role, text, created = row
         # Multiple answers may point back to the same user message. A link to
         # an old answer must preserve the original text, including for hashes.
         if role == "user":
@@ -221,6 +237,7 @@ class Store:
             """, (self.book, session, num)).fetchall()
             exchange.append((ref, role, text))
         exchange = Exchange(exchange)
+        exchange.metadata = dict(metadata, created=created, role=role)
         if exchange[-1][1] == "assistant":
             address = exchange[-1][0]
             prev = self.db.execute("SELECT old_ref FROM chat_replacements WHERE book=? AND new_ref=?",
@@ -234,13 +251,14 @@ class Store:
 
     def paper(self, key):
         row = self.db.execute("""
-            SELECT num,title,url,full FROM chat_papers WHERE book=? AND (paper_id=? OR 'd'||num=?)
+            SELECT num,title,url,full,source FROM chat_papers WHERE book=? AND (paper_id=? OR 'd'||num=?)
         """, (self.book, key, key)).fetchone()
         if row:
-            num, title, url, full = row
+            num, title, url, full, origin = row
             ref = f"d{num}"
             body = self.source(ref)[0]
-            return dict(ref=ref, title=title, url=url, full=bool(full), text=body, text_chars=len(body))
+            return dict(ref=ref, title=title, url=url, full=bool(full), text=body, text_chars=len(body),
+                        **({"source":origin} if origin else {}))
 
     def retry_paper(self, key):
         row = self.db.execute("""
@@ -249,11 +267,21 @@ class Store:
         """, (self.book, key, key)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def update_citation(self, paper):
+        fields = tuple(str(paper.get(k) or "") for k in ("authors","year","journal","doi","abstract","source","accessed"))
+        self.db.execute("""UPDATE chat_papers SET authors=coalesce(nullif(?,''),authors,''),
+            year=coalesce(nullif(?,''),year,''), journal=coalesce(nullif(?,''),journal,''),
+            doi=coalesce(nullif(?,''),doi,''), abstract=coalesce(nullif(?,''),abstract,''),
+            source=coalesce(nullif(?,''),source), accessed=coalesce(nullif(?,''),accessed)
+            WHERE book=? AND paper_id=?""", (*fields,self.book,paper["id"]))
+
     def save_paper(self, user_ref, paper):
         key = paper["id"]
         # Another task may have saved the same article while this one awaited HTTP.
         existing = self.paper(key)
         if existing and (existing["full"] or not paper["full"]):
+            with self.db:
+                self.update_citation(paper)
             return existing
         name = "paper-" + key
         body = "\n".join(str(paper[k]) for k in ("title", "authors", "year", "journal",
@@ -276,8 +304,9 @@ class Store:
                     (self.book,)).fetchone()[0]
                 self.db.execute("INSERT INTO chat_documents(book,num,name,version,message) VALUES(?,?,?,?,?)",
                                 (self.book, num, name, version, user_ref))
-                self.db.execute("INSERT INTO chat_papers VALUES(?,?,?,?,?,?)",
+                self.db.execute("INSERT INTO chat_papers(book,paper_id,url,title,full,num) VALUES(?,?,?,?,?,?)",
                                 (self.book, key, paper["url"], paper["title"], paper["full"], num))
+            self.update_citation(paper)
         return self.paper(key)
 
     def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,

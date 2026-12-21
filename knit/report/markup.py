@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Validate editor markup and render Markdown without interpreting arbitrary HTML."""
+from datetime import datetime, timezone
+from functools import cache
 import hashlib
 import html
 import re
 from dataclasses import dataclass
+from urllib.parse import quote as urlquote, urlsplit
 
 ADDRESS = r"(?:s[1-9][0-9]*\.[1-9][0-9]*|d[1-9][0-9]*)"
 TAG = re.compile(r"</?src\b", re.I)
@@ -18,9 +21,138 @@ class Fragment:
     text: str
     checksum: str
 
-    def link(self):
-        label = self.ref.removeprefix("s").replace(".", "·")
-        return f"[↗ {label}](#{self.ref}:{self.offset}:{self.length})"
+    def anchor(self):
+        return f"{self.ref}:{self.offset}:{self.length}"
+
+
+def reader_text(text, source=None):
+    """Hide legacy editor addresses without changing stored offsets or the source."""
+    def substitute(match):
+        ref = match[1]
+        if source and ref.startswith("d"):
+            try:
+                _, exchange = source(ref)
+            except (KeyError, ValueError):
+                pass
+            else:
+                meta = getattr(exchange, "metadata", {})
+                name = meta.get("authors") or meta.get("title") or meta.get("name")
+                if name:
+                    if meta.get("authors") and "," in name:
+                        first = name.split(",",1)[0].strip()
+                        name = re.sub(r"\s+[A-Z]{1,5}\.?$", "", first) + " и др."
+                    year = f" ({meta['year']})" if meta.get("year") else ""
+                    return reader_text(name + year)
+        return "материал" if ref.startswith("d") else "сообщение"
+
+    text = re.sub(r"\[sec-\d+\][ \t]*", "", text)
+    text = re.sub(rf"[ \t]*[\[(](?:{ADDRESS}[,; ]*)+[\])]", "", text)
+    text = re.sub(rf"\b({ADDRESS})\b(?::\d+:\d+)?", substitute, text)
+    return re.sub(r"\b(отч[её]т[аеуы]?|материал[аеуы]?|стать[яеию]|источник[аеуы]?) материал\b",
+                  r"\1", text, flags=re.I)
+
+
+def http_url(value):
+    """Only explicit web URLs may be linked from bibliographic or report text."""
+    try:
+        url = urlsplit(value)
+        if url.scheme in ("https", "http") and url.hostname:
+            return urlquote(value, safe=":/?#%&=+@,;~")
+    except ValueError:
+        pass
+    return ""
+
+
+def local_time(created):
+    time = datetime.fromisoformat(created)
+    if time.tzinfo is None:  # SQLite CURRENT_TIMESTAMP is UTC.
+        time = time.replace(tzinfo=timezone.utc)
+    return time.astimezone()
+
+
+def _plain(text):
+    return re.sub(r"([\\\[\]*_\x60])", r"\\\1", html.escape(text, quote=False))
+
+
+class Citations:
+    """One numbering per rendered snapshot, shared across sections and export formats."""
+    def __init__(self, source, *, for_html=False):
+        self.source = cache(source)
+        self.for_html = for_html
+        self.papers, self.messages, self.quotes, self.links = {}, {}, {}, {}
+
+    def text(self, text):
+        return reader_text(text, self.source)
+
+    def markdown_text(self, text):
+        # The Markdown export may be opened in an editor that accepts raw HTML.
+        text = self.text(text).replace("<", "&lt;")
+        return re.sub(r"(?i)\]\(\s*(?:javascript|vbscript|data|file):[^)]*\)", "]", text)
+
+    def link(self, item, quote):
+        paper = item.ref.startswith("d")
+        group = self.papers if paper else self.messages
+        number = group.setdefault(item.ref, len(group) + 1)
+        target = f"paper-{number}" if paper else f"message-{number}"
+        label = f"[{number}]" if paper else "↗"
+        if self.for_html:
+            # Distinct occurrences may refer to different excerpts of the same paper.
+            index = len(self.links) + 1
+            if paper and quote:
+                self.quotes.setdefault(item.ref, []).append((index, self.text(quote)))
+            key = f"cite-{index}"
+            self.links["#" + key] = (item, target, key, index if quote and paper else None)
+            target = key
+        return f"[{label}](#{target})"
+
+    def paper(self, ref):
+        _, exchange = self.source(ref)
+        meta = getattr(exchange, "metadata", {})
+
+        def field(key):
+            return reader_text(str(meta.get(key) or "").strip())
+
+        authors, year = field("authors"), field("year")
+        prefix = " ".join(x for x in (authors, f"({year})" if year else "") if x)
+        title = field("title") or field("name") or "Материал"
+        journal = field("journal").rstrip(".")
+        if field("accessed"):
+            journal += f" (дата обращения {field('accessed')})"
+        doi = str(meta.get("doi") or "").strip()
+        doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.I)
+        url = "https://doi.org/" + doi if re.fullmatch(r"10\.\d+/\S+", doi) else meta.get("url")
+        return (prefix.rstrip(".") + ". " if prefix else "", title, http_url(url or ""),
+                ("" if title.endswith((".", "!", "?")) else ".") + (f" {journal}." if journal else ""))
+
+    def message(self, ref):
+        text, exchange = self.source(ref)
+        meta = getattr(exchange, "metadata", {})
+        role = meta.get("role") or next((r for address, r, _ in exchange if address == ref), None)
+        who = {"user": "Вы", "assistant": "Ассистент"}.get(role, "Сообщение")
+        if meta.get("created"):
+            date = local_time(meta["created"])
+            months = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+            who += f", {date.day} {months[date.month-1]}, {date:%H:%M}"
+        if role == "assistant" and getattr(exchange, "replaced_by", None):
+            who += " · ответ заменён"
+        if len(text) > 450:
+            text = text[:400].rstrip() + "…"
+        return who, self.text(text)
+
+    def markdown(self):
+        lines = []
+        if self.papers:
+            lines.append("## Литература")
+            for ref, n in self.papers.items():
+                before, title, url, after = self.paper(ref)
+                link = f"[{_plain(title)}]({url})" if url else _plain(title)
+                lines.append(f'<a id="paper-{n}"></a>[{n}] {_plain(before)}{link}{_plain(after)}')
+        if self.messages:
+            lines.append("## Из разговора")
+            for ref, n in self.messages.items():
+                who, text = self.message(ref)
+                lines.append(f'<a id="message-{n}"></a>**{_plain(who)}** — {_plain(text)}')
+        return "\n\n".join(lines)
 
 
 def escape_source(text):
@@ -59,12 +191,16 @@ def _opening(body, pos):
     return end.end(), refs, quote
 
 
-def parse(body, source):
+def parse(body, source, *, citations=None):
     """Return human Markdown and fragments in link order. source is Store.source."""
+    display = reader_text
+    if citations:
+        display = citations.text if citations.for_html else citations.markdown_text
+    citations = citations or Citations(source)
     output, fragments = [], []
     pos = 0
     while tag := TAG.search(body, pos):
-        output.append(body[pos:tag.start()])
+        output.append(display(body[pos:tag.start()]))
         if tag[0] != "<src":
             raise ValueError("Лишний закрывающий или неверный тег src")
         start, refs, quote = _opening(body, tag.end())
@@ -74,18 +210,31 @@ def parse(body, source):
         if not body.startswith("</src>", close.start()):
             raise ValueError("Вложенный или неверный тег src")
         content = body[start:close.start()]
+        pos = close.start() + len("</src>")
         if not any(ch.isalnum() for ch in content):
             raise ValueError("Пустой тег src или только знаки препинания")
         links = []
+        excerpt = None
         for ref in refs:
             if not re.fullmatch(ADDRESS, ref):
                 raise ValueError(f"Неверный адрес источника {ref}")
-            text, _ = source(ref)
+            text, _ = citations.source(ref)
             item = fragment(ref, text, quote)
             fragments.append(item)
-            links.append(item.link())
+            # Some old drafts append a verbatim excerpt after a complete claim.
+            # Keep authored claims, tables, standalone quotations and source offsets.
+            if citations.for_html and len(refs) == 1 and "\n" not in content and "|" not in content:
+                candidate = content.strip().strip('«»“”"')
+                if (len(candidate.split()) >= 5 and candidate in text
+                        and (not quote or quote == candidate)
+                        and re.search(r'[.!?][ \t]+$', body[:tag.start()])
+                        and re.match(r'[ \t]*(?:\n|$|<src\b)', body[pos:])):
+                    excerpt = candidate
+                    if ref.startswith("s"):
+                        citations.quotes.setdefault(ref, []).append((None, citations.text(excerpt)))
+            links.append(citations.link(item, quote or excerpt))
         block = "\n" in content or content.lstrip().startswith("|")
-        output.append(content.rstrip() + ("\n\n" if block else " ") + " ".join(links))
-        pos = close.start() + len("</src>")
-    output.append(body[pos:])
+        claim = "" if excerpt else display(content.rstrip()) + ("\n\n" if block else " ")
+        output.append(claim + "".join(links))
+    output.append(display(body[pos:]))
     return "".join(output), tuple(fragments)

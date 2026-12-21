@@ -17,16 +17,21 @@ if __package__ != "knit.report":
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report import spend
+from knit.report import report_queue, model_options, bibliography, settings
 from knit.report.llm import RemoteDisabled, load_env
+from knit.report.cite import chat_text
 from knit.report.store import Store
-from knit.report.papers import EuropePMC
-from knit.report.sidebar import History, USER, label, session_for, setup_sidebar, tool_content
+from knit.report.sources import Sources
+from knit.report.sidebar import History, USER, WORK_LABEL, label, session_for, setup_sidebar, tool_content
 from knit.report.titles import generate_title
 
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
     raise RuntimeError("Вход без пароля разрешён только на localhost")
 os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
 setup_sidebar()
+from chainlit.server import app as server
+from knit.report import web
+web.install(server)
 load_env()
 os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
@@ -69,17 +74,31 @@ async def offer_regeneration(address, message_id, steps):
     cl.user_session.set("regenerate", action)
 
 
+_backfill = None
+
+
+def refresh_citations():
+    global _backfill
+    if os.getenv("KNIT_ALLOW_REMOTE") == "1" and (_backfill is None or _backfill.cancelled()):
+        _backfill = asyncio.create_task(bibliography.refresh())
+
+
 @cl.on_chat_start
 async def start():
+    refresh_citations()
     with closing(Store()) as store:
-        await spend.show_settings(store)
+        await model_options.show_settings(store)
+        await model_options.refresh_catalog()
+        await model_options.show_settings(store)
 
 
 @cl.on_chat_resume
 async def resume(thread):
+    refresh_citations()
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
-        await spend.show_settings(store, number)
+        await model_options.refresh_catalog()
+        await model_options.show_settings(store)
         last = store.history(number)[-2:]
         if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
             steps = thread["steps"]
@@ -99,7 +118,7 @@ async def regenerate(action):
                 await cl.Message(content="Обновите чат. Заменить можно только последний ответ.").send()
                 return
             try:
-                client = model_client()
+                client = model_client(model_options.choice(store).assistant)
             except (KeyError, RuntimeError, ValueError):
                 await cl.Message(content="Проверьте доступ к модели в .env.").send()
                 return
@@ -108,37 +127,46 @@ async def regenerate(action):
 
 async def respond(store, session, ref, client, previous=None):
     steps = []
+    group = None
+    publishing = asyncio.Lock()
 
     async def show_tool(name, args, result):
-        title, text = tool_content(name, args, result)
-        async with cl.Step(name=title, type="tool") as step:
-            step.output = text
-            steps.append(step.id)
+        nonlocal group
+        title, text = await asyncio.to_thread(tool_content, name, args, result, client.model_name)
+        async with publishing:
+            if group is None:
+                group = cl.Step(name=WORK_LABEL, type="tool", default_open=False, icon="list")
+                await group.send()
+                steps.append(group.id)
+            async with cl.Step(name=title, type="tool", parent_id=group.id, default_open=False) as step:
+                step.output = text
+                steps.append(step.id)
 
     reply = cl.Message(content="")
     try:
         address, error = await answer(store, session, ref, client, reply.stream_token,
-                                      papers=EuropePMC(), show=show_tool,
+                                      papers=Sources(enabled=settings.sources_read(model_options.storage(store)),
+                                                     model=client.model_name),
+                                      show=show_tool,
                                       replace_ref=previous.payload["ref"] if previous else None)
     except spend.BudgetReached as exc:
         await cl.Message(content=str(exc)).send()
         return
-    finally:
-        await spend.show_settings(store, session)
     if error:
         reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
                          if error == "length" else
-                         f"Не удалось получить полный ответ (`{error}`). Повторите запрос.")
+                         f"Не удалось получить полный ответ (`{error}`). Повторите запрос или верните модель по умолчанию в настройках.")
         await reply.send()
         return
     if previous:
-        for step_id in previous.payload.get("steps", []):
+        for step_id in reversed(previous.payload.get("steps", [])):
             await cl.Step(id=step_id, name="tool", type="tool").remove()
         await previous.remove()
         await cl.Message(content="", id=previous.forId).remove()
-    reply.content += label(address)
+    reply.content = chat_text(reply.content, store) + label(address)
     await reply.send()
     await offer_regeneration(address, reply.id, steps)
+    report_queue.schedule(store)
     thread_id = cl.context.session.thread_id
     if not previous:
         # Never block the next message while waiting for the title provider.
@@ -157,7 +185,6 @@ async def update_title(session, thread_id):
         except spend.BudgetReached:
             return
         if changed:
-            await spend.show_settings(store, session)
             # The native sidebar refetches its first page on first_interaction.
             await cl.context.emitter.emit("first_interaction",
                                           {"thread_id": thread_id, "interaction": "title-ready"})
@@ -172,7 +199,8 @@ async def on_message(message):
         return
     question = local_question(message.content)
     try:
-        client = model_client() if question is None else None
+        with closing(Store()) as options_store:
+            client = model_client(model_options.choice(options_store).assistant) if question is None else None
         if client:
             spend.check()
     except spend.BudgetReached as exc:
@@ -208,3 +236,20 @@ async def on_message(message):
                 await cl.Message(content=text + label(address)).send()
                 return
             await respond(store, session, ref, client)
+
+
+@cl.on_settings_update
+async def options(values):
+    with closing(Store()) as store:
+        try:
+            k = float(values["batch"])
+            if k not in (1, 2, 3, 5):
+                raise ValueError
+            unknown = model_options.update(store, values)
+            if unknown:
+                await cl.Message(content="Модели нет в списке провайдера. Выбор сохранён.").send()
+            report_queue.configure(store, batch=int(k), offer=bool(values["offer"]))
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ", "Укажите", "Нужен", "Пожелания")) else
+                             "Выберите частоту обновления отчёта из списка.").send()
+        await model_options.show_settings(store)

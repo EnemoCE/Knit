@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Chainlit's built-in thread history backed only by the Knit journal."""
+import hashlib
 import json
 import os
-import shutil
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -15,7 +15,11 @@ from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
 from . import brand
+from .cite import chat_text
 from .store import Store
+from .token_count import token_label
+
+WORK_LABEL = "Исследование"
 
 USER = "local"
 
@@ -26,28 +30,32 @@ def setup_sidebar():
     config.ui.description = "Knit — исследовательская тетрадь с поиском по литературе"
     config.ui.custom_meta_image_url = "/public/logo_light.svg"
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
-    shutil.copyfile(Path(__file__).with_name("header.js"), public / "knit-header.js")
+    script = "\n".join(
+        Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        for filename in ("collapse.js","header.js"))
+    (public / "knit-header.js").write_text(script, encoding="utf-8")
     config.ui.default_sidebar_state = "open"
-    config.ui.custom_js = "/public/knit-header.js"
+    config.ui.custom_js = "/public/knit-header.js?v=" + hashlib.sha256(script.encode()).hexdigest()[:12]
     # Chainlit 2.12 ships no Russian translation. Its default confirmation
     # incorrectly says that creating a new chat will erase the existing one.
     lang = config.load_translation("en-US")
     lang["navigation"]["newChat"] = dict(button="Новый чат", dialog=dict(
         title="Начать новый чат?", description="Текущий чат останется в списке слева.",
         tooltip="Новый чат"))
-    lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить", reset="Сбросить")
+    lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить", reset="Вернуть как было")
     history = lang["threadHistory"]
     history["sidebar"].update(title="Чаты", empty="Чаты не найдены",
                               filters=dict(search="Поиск", placeholder="Поиск по чатам…"),
                               timeframes=dict(today="Сегодня", yesterday="Вчера",
                                               previous7days="За неделю", previous30days="За месяц"))
     history["sidebar"]["actions"].update(open="Открыть панель", close="Свернуть панель")
-    lang["chat"]["settings"].update(title="Расходы", customize="По данным журнала этой копии Knit")
+    lang["chat"]["settings"].update(title="Настройки Knit", customize="Отчёт и модели")
     history["thread"]["menu"]["rename"] = "Переименовать"
     history["thread"]["actions"]["rename"] = dict(
         title="Переименовать чат", description="Введите новое название.",
         form=dict(name=dict(label="Название", placeholder="Название чата")),
         success="Название изменено", inProgress="Сохраняем")
+    lang["chat"]["messages"]["status"].update(using=" ", used=" ")
     lang["chat"]["input"]["placeholder"] = "Напишите сообщение…"
     lang["chat"]["watermark"] = "Модель может ошибаться. Проверяйте важные сведения."
     config.ui.language = "ru-Knit"
@@ -56,8 +64,7 @@ def setup_sidebar():
 
 
 def label(ref, files=()):
-    labels = [f"`{ref}`"] if os.getenv("KNIT_DEBUG") == "1" else []
-    labels.extend(f"`{addr}` {name}" for addr, name, _ in files)
+    labels = [name for _, name, _ in files]
     return "\n\n" + " · ".join(labels) if labels else ""
 
 
@@ -74,18 +81,32 @@ def thread(row):
                 metadata={"number": number})
 
 
-def tool_content(name, args, result):
-    if name == "search_papers":
+def tool_content(name, args, result, model=None):
+    if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
-        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p.get('abstract_chars', len(p.get('abstract','')))} зн." for p in result)
-                if isinstance(result, list) else "")
+        if name == "search":
+            source = args.get("source","any")
+            found = str(len(result)) if isinstance(result,list) else "сбой"
+            title = f"Поиск · {source} · {found} · " + args.get("query","")
+        lines = []
+        for p in result if isinstance(result, list) else []:
+            count = token_label(p.get("abstract") or "", model, p.get("abstract_chars"))
+            label = f"- [{p['title']}]({p['url']})"
+            if p.get("year"):
+                label += f" · {p['year']}"
+            lines.append(label + (f" · аннотация {count}" if count else ""))
+        text = "\n".join(lines)
     elif not result.get("ref"):
         title = "Не удалось открыть статью " + args.get("id", "")
         text = ""
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
-        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
-        text += f" · {result.get('text_chars',len(result.get('text','')))} зн."
+        if name in ("open","open_page"):
+            title = "Открыто · " + (result.get("source") or "материал") + " · " + result.get("title","")
+        text = "Полный текст" if result.get("full") else "Аннотация"
+        count = token_label(result.get("text") or "", model, result.get("text_chars"))
+        if count:
+            text += " · " + count
     return title, (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
 
@@ -124,16 +145,24 @@ class History(BaseDataLayer):
                 "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
             for ref, role, text in store.history(row[1]):
                 if role == "assistant":
+                    text = chat_text(text, store)
                     tools = store.db.execute("""
-                        SELECT t.span_id,t.name,t.input,t.output,t.created
+                        SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? ORDER BY t.started_ms,t.rowid
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page')
+                        ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
-                    for span, name, args, output, created in tools:
-                        title, body = tool_content(name, json.loads(args), json.loads(output))
+                    group = None
+                    for span, name, args, output, created, model in tools:
+                        if group is None:
+                            group = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}/work"))
+                            result["steps"].append(dict(id=group, threadId=thread_id, type="tool",
+                                name=WORK_LABEL, output="", defaultOpen=False,
+                                createdAt=created.replace(" ", "T")+"Z", metadata={"icon":"list"}))
+                        title, body = tool_content(name, json.loads(args), json.loads(output), model)
                         result["steps"].append(dict(
                             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{span}")),
-                            threadId=thread_id, type="tool", name=title, output=body,
+                            threadId=thread_id, parentId=group, type="tool", name=title, output=body, defaultOpen=False,
                             createdAt=created.replace(" ", "T")+"Z", metadata={}))
                 result["steps"].append(dict(
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),

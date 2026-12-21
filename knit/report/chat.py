@@ -12,11 +12,16 @@ from pathlib import Path
 
 from langchain_openai import ChatOpenAI
 
+from knit.report.sources import Sources, tools as search_tools
 from knit.report.llm import settings
 from knit.report.papers import EuropePMC, TOOLS, execute
 from knit.search import answer as search
 
-PROMPT = Path(__file__).with_name("prompts").joinpath("chat.md").read_text(encoding="utf-8")
+PROMPTS = Path(__file__).with_name("prompts")
+LIVE_PROMPT = (PROMPTS/"chat.md").read_text(encoding="utf-8")
+PROMPT = (LIVE_PROMPT.split("У тебя есть инструменты поиска")[0]
+          + (PROMPTS/"chat-card.md").read_text(encoding="utf-8")
+          + "- Ссылайся только" + LIVE_PROMPT.split("- Ссылайся только",1)[1])
 
 
 class TunnelChat(ChatOpenAI):
@@ -30,9 +35,9 @@ class TunnelChat(ChatOpenAI):
         return result
 
 
-def model_client():
+def model_client(model=None):
     base, key = settings()
-    return TunnelChat(base_url=base, api_key=key, model=os.environ["KNIT_MODEL"],
+    return TunnelChat(base_url=base, api_key=key, model=model or os.environ["KNIT_MODEL"],
                       stream_usage=True, temperature=1, extra_body={"max_tokens": int(os.getenv("KNIT_MAX_TOKENS", "131072"))},
                       timeout=600, max_retries=0)
 
@@ -87,6 +92,15 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                          for row in store.materials(ref)])
     if isinstance(papers, EuropePMC) and os.getenv("KNIT_ALLOW_REMOTE") != "1":
         papers = None
+    multi = isinstance(papers, Sources)
+    specs = search_tools.schema(papers) if multi else (TOOLS if papers is not None else [])
+    execute_fn = search_tools.execute if multi else execute
+    if multi:
+        read["enabled_sources"] = list(papers.names) if specs else []
+        names = ", ".join(papers.names) if specs else "нет, поиск отключён"
+        messages[0]["content"] = LIVE_PROMPT + "\n\nВключённые источники: " + names
+        if not specs:
+            papers = None
     opened, visible, retried = 0, "", False
 
     async def run_tools(calls, content, parent, saved=None):
@@ -97,7 +111,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         messages.append(dict(role="assistant", content=content, tool_calls=functions))
         results = dict(saved or {})
         pending = [c for c in calls[:remaining] if c["id"] not in results]
-        batch = await asyncio.gather(*(execute(store, papers, user_ref, c, show, parent, model)
+        batch = await asyncio.gather(*(execute_fn(store, papers, user_ref, c, show, parent, model)
                                        for c in pending))
         results.update({r["tool_call_id"]: r["content"] for r in batch})
         remaining = max(0, remaining - len(calls))
@@ -113,7 +127,8 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         if not remaining:
             status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
         elif not opened:
-            status += "Открой релевантные статьи через open_paper по точным id из результатов."
+            method = "open" if multi else "open_paper"
+            status += f"Открой релевантные статьи через {method} по точным id из результатов."
         messages.append(dict(role="system", content=status))
 
     if guard:
@@ -146,7 +161,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
             parent = {k: row[k] for k in ("span_id", "trace_id", "temperature", "max_tokens", "prompt_sha")}
             await run_tools(output["tool_calls"], output["content"], parent, saved)
     while True:
-        params = {"tools": TOOLS} if papers is not None else {}
+        params = {"tools": specs} if papers is not None else {}
         if papers is not None and not remaining:
             params["tool_choice"] = "none"
         info = journal.metadata(trace_id, messages, temperature=getattr(client, "temperature", None),
