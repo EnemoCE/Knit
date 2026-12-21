@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import unittest
 
-from knit.report.render import fragment_html, page_html
+from knit.report.markup import reader_text
+from knit.report.render import CITATION_JS, fragment_html, page_html
 from knit.report.store import Store
 from knit.report.versions import Report, Section, Versions
 
@@ -50,14 +51,18 @@ class Render(unittest.TestCase):
         self.assertNotIn("citation", table)
         links = re.findall(r'<a href="#([^"]+)" class="citation" data-ref="([^"]+)"[^>]*>([^<]+)</a>', panel)
         self.assertEqual(len(links), 11)
-        self.assertEqual(len(set(links)), 10)
+        self.assertEqual(len(set(links)), 4)
         for anchor, ref, label in links:
-            self.assertEqual(label, "↗ " + ref.removeprefix("s").replace(".", "·"))
+            self.assertEqual(label, "↗" if ref.startswith("s") else "[1]")
             self.assertEqual(page.count(f'id="{anchor}"'), 1)
-            text, _ = self.versions.open_source(anchor)
-            self.assertIn(f"<p>{escape(text)}</p>", page)
-        self.assertIn("· Ассистент", page)
-        self.assertIn("· Материал", page)
+        anchors = re.findall(r'data-anchor="([^"]+)"', panel)
+        self.assertEqual(len(anchors), 10)
+        for anchor in anchors:
+            self.versions.open_source(anchor)
+        self.assertIn("Ассистент", page)
+        self.assertLess(page.index("Литература"), page.index("Из разговора"))
+        self.assertNotRegex(re.sub("<[^>]+>", "", panel), r"\b(d\d+|s\d+\.\d+)\b")
+        self.assertNotIn("Вымышленная работа для проверки", panel)
 
     def test_untrusted_markup_cannot_insert_html_or_load_remote_resources(self):
         attack = '</title><script>alert("x")</script><img src=x onerror=alert(1)>'
@@ -66,9 +71,11 @@ class Render(unittest.TestCase):
                            '![img](https://example.org/a.png) [link](javascript:alert(1))')
         v = self.versions.save(Report(attack, (section,)), "a", attack, [])
         page = page_html(v, [v], self.store.source)
-        self.assertNotRegex(page, r"<(script|img|iframe)\b|href=.javascript:")
-        self.assertIn("· Пользователь", page)
-        self.assertEqual(page.count(f"<p>{escape(attack)}</p>"), 2)
+        self.assertNotRegex(page.replace(f"<script>{CITATION_JS}</script>", ""),
+                            r"<(script|img|iframe)\b|href=.javascript:")
+        self.assertNotRegex(v.report.render(self.store.source), r"<(script|img|iframe)\b|javascript:")
+        self.assertIn("Вы", page)
+        self.assertIn(f"<p>{escape(attack)}</p>", page)
         self.assertNotIn("вымышлены", page)
 
     def test_preview_whole_sources_once_and_keep_explicit_quotes(self):
@@ -84,11 +91,12 @@ class Render(unittest.TestCase):
         v = self.versions.save(Report("Анализ", (Section("Метод", body),)), "x", "", [])
         self.assertNotIn("К сообщению в чате", page_html(v, [v], self.store.source))
         page = page_html(v, [v], self.store.source, chat_link=lambda ref: f"/chat?m={ref}&show=1")
-        self.assertEqual(page.count(f"весь источник — {len(material)} знаков"), 1)
-        self.assertEqual(page.count("<p>" + "А" * 400 + "…</p>"), 1)
+        self.assertNotIn(f"весь источник — {len(material)} знаков", page)
+        self.assertNotIn("А" * 400, page)
         self.assertNotIn("Не для краткого показа", page)
         self.assertIn(f"<p>{message}</p>", page)
-        self.assertEqual(page.count(f"<p>{quote}</p>"), 2)
+        self.assertEqual(page.count(quote), 1)
+        self.assertIn("Цитируемые места (1)", page)
         self.assertEqual(page.count("К сообщению в чате"), 2)
         self.assertIn('href="/chat?m=s1.2&amp;show=1"', page)
         self.assertNotIn("m=d1", page)
@@ -107,6 +115,63 @@ class Render(unittest.TestCase):
         local = datetime.fromisoformat(first.created).replace(tzinfo=timezone.utc).astimezone()
         self.assertNotIn("[sec-1]", page)
         self.assertNotIn(" UTC", page)
-        for text in ("Версия 1", local.strftime("%d.%m.%Y %H:%M"), "0,12 ₽", "Уточнение", "s1.1",
+        for text in ("Версия 1", local.strftime("%d.%m.%Y %H:%M"), "0,12 ₽", "Уточнение", "Реплик: 1",
                      "window.print()", "?version=1&amp;format=pdf", "@media print", "size:A4"):
             self.assertIn(text, page)
+
+    def test_per_version_numbers_metadata_filenames_and_quotes(self):
+        class Exchange(list):
+            pass
+
+        self.store.ask(self.session, "Сравни d1 и d2", [("a.md", "Скрытый текст работы"),
+                       ("b.md", "Первый d1 пример. Второй пример."), ("notes.txt", "Файл")])
+        self.store.local_reply(self.session, "В s1.1 просят сравнить d1 и d2.")
+        info = {
+            "d1": dict(name="a.md", url="javascript:alert(1)"),
+            "d2": dict(title="Метод <B>", year=2024, authors="Ли и др.", journal="Nature",
+                       doi="10.1234/567", url="https://example.org"),
+            "d3": dict(name="notes.txt"),
+            "s1.2": dict(role="assistant", created="2026-03-16 12:00:00"),
+        }
+
+        def source(ref):
+            text, rows = self.store.source(ref)
+            exchange = Exchange(rows)
+            exchange.metadata = info[ref]
+            return text, exchange
+
+        self.assertEqual(reader_text("В отчёте d2", source), "В отчёте Ли и др. (2024)")
+        self.assertEqual(reader_text("в материале d7", source), "в материале")
+        a = Section("Данные d2", '<src ref="d2" q="Первый d1 пример">Работа d2</src> '
+                    '<src ref="s1.2">См. s1.2.</src>')
+        b = Section("Итог", '<src ref="d1 d3">Сравнение</src> '
+                    '<src ref="d2" q="Второй пример">Повтор</src>')
+        v = self.versions.save(Report("Обзор d1", (a, b)), "one", "По s1.2 и d3", ["s1.2"])
+        page = page_html(v, [v], source, chat_link=lambda _: "javascript:alert(1)")
+        export = v.report.render(source)
+        self.assertIn("[[1]](#paper-1)", export)
+        self.assertIn("[[2]](#paper-2)[[3]](#paper-3)", export)
+        self.assertIn("## Литература", export)
+        self.assertIn("## Из разговора", export)
+        self.assertIn("Ассистент,", page)
+        self.assertIn("марта,", page)
+        self.assertIn("Цитируемые места (2)", page)
+        self.assertEqual(page.count('href="#paper-1"'), 2)
+        self.assertEqual(page.count('id="paper-1"'), 1)
+        for i in [1, 5]:
+            self.assertIn(f'data-quote="quote-{i}"', page)
+            self.assertIn(f'id="quote-{i}"', page)
+            self.assertIn(f'href="#cite-{i}"', page)
+        for text in [re.sub("<[^>]+>", "", page), export]:
+            self.assertNotRegex(text, r"\b(d\d+|s\d+\.\d+)\b|<src|javascript:")
+            self.assertNotIn("Скрытый текст работы", text)
+            for label in ["Ли и др. (2024).", "Метод &lt;B&gt;", "Nature.", "a.md", "notes.txt"]:
+                self.assertIn(label, text)
+        for text in [page, export]:
+            self.assertIn("https://doi.org/10.1234/567", text)
+            self.assertNotIn("javascript:", text)
+        self.assertIn('ref="d2"', v.report.render())
+        second = self.versions.save(Report("Обзор", v.report.sections[::-1]), "two", "", [])
+        self.assertIn('href="#paper-3" class="citation" data-ref="d2"', fragment_html(second, source))
+        self.assertIn("[[3]](#paper-3)", second.report.render(source))
+        self.assertEqual(reader_text("D2-рецепторы, abc_d1, [sec-1]текст"), "D2-рецепторы, abc_d1, текст")
