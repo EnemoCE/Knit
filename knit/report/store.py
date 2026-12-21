@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Append-only chat journal. Addresses are local to a book."""
+import os
 import time
 from uuid import uuid4
 
-from . import journal
+from . import journal, spend
 import os
 import re
 from pathlib import Path
@@ -15,6 +16,7 @@ class Store:
     def __init__(self, path=None, book=None):
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.track_spend = str(path) != ":memory:" and (Path("runs").resolve() in path.resolve().parents or os.getenv("KNIT_DB") == str(path))
         self.book = book or os.getenv("KNIT_BOOK", "default")
         self.memory = Memory(path, self.book)
         self.db = self.memory.db
@@ -191,5 +193,10 @@ class Store:
                            finish_reason=finish_reason, kind=caller, outcome=journal.outcome(error),
                            state_read=journal.pack(state_read or {}),
                            state_written=journal.pack({"message": ref} if ref else {}),
+                           stage=os.getenv("KNIT_STAGE", "dev"),
+                           cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+                           balance_rub=usage.get("balance") if isinstance(usage.get("balance"), (int, float)) else None,
                            tools=journal.pack(tools or []), **meta)
-            return ref
+        if self.track_spend:
+            spend.refresh()
+        return ref

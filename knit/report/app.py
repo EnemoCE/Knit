@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run from the repository root with chainlit run knit/report/app.py."""
 import asyncio
+import os
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -18,6 +19,7 @@ from knit.report.llm import RemoteDisabled
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
 
+os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
 config.ui.name = "Knit"
 if config.features.spontaneous_file_upload:

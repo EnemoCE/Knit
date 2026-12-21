@@ -6,7 +6,7 @@ import os
 import time
 from uuid import uuid4
 
-from . import journal
+from . import journal, spend
 from pathlib import Path
 
 from langchain_openai import ChatOpenAI
@@ -102,6 +102,8 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         info = journal.metadata(trace_id, messages, temperature=getattr(client, "temperature", None),
                                 max_tokens=(getattr(client, "extra_body", None) or {}).get("max_tokens"),
                                 started_ms=round(time.time()*1000))
+        if store.track_spend:
+            spend.check()
         if guard:
             try:
                 guard(messages, params)
