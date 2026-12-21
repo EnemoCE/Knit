@@ -1,0 +1,16 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knit — результаты пилота</title>
+<style>
+body{background:#f5f2eb;color:#21312b;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:980px;margin:auto;padding:40px 22px}
+h1{font-size:clamp(2rem,4vw,3rem);margin:.1em 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}
+section{padding:18px 22px;background:#fff;border:1px solid #d5ded3;border-radius:12px}
+meter{width:100%;height:22px}dl div{padding:8px 0;border-bottom:1px solid #dae1d8}
+dt{font-size:.87rem;color:#436054}dd{font-weight:620;margin:0}a{color:#145944}
+</style><main><h1>Knit — результаты пилота</h1><p>13 историй · 3 повтора · детерминированная проверка памяти</p><div class='grid'><section><h2>baseline</h2><meter aria-label='Доля успешных запросов' min='0' max='33' value='22'></meter><dl><div><dt>Прошли все проверки</dt><dd>22 / 33</dd></div><div><dt>E2E P50 / P95, мс</dt><dd>1.888 / 2.797</dd></div><div><dt>TTFT P50 / P95, мс</dt><dd>1.888 / 2.797</dd></div><div><dt>P95 контекста, байты</dt><dd>1332</dd></div><div><dt>API на запрос, USD</dt><dd>0.00</dd></div><div><dt>Отказы или неполный ответ</dt><dd>33.3%</dd></div><div><dt>Запросы на уточнение</dt><dd>6.1%</dd></div><div><dt>Попадания в память</dt><dd>60/99</dd></div><div><dt>Запросы с лишними фрагментами</dt><dd>12/99</dd></div><div><dt>Срабатывания усечения</dt><dd>9/99</dd></div><div><dt>Пик объёма источников, байты</dt><dd>4882</dd></div><div><dt>Среднее / P95 шагов</dt><dd>1.76 / 2</dd></div><div><dt>Ошибки инструментов</dt><dd>3 / 174</dd></div><div><dt>Статусы</dt><dd>budget 3, clarify 6, ok 60, unknown 30</dd></div></dl></section><section><h2>knit</h2><meter aria-label='Доля успешных запросов' min='0' max='33' value='30'></meter><dl><div><dt>Прошли все проверки</dt><dd>30 / 33</dd></div><div><dt>E2E P50 / P95, мс</dt><dd>2.666 / 3.677</dd></div><div><dt>TTFT P50 / P95, мс</dt><dd>2.666 / 3.677</dd></div><div><dt>P95 контекста, байты</dt><dd>922</dd></div><div><dt>API на запрос, USD</dt><dd>0.00</dd></div><div><dt>Отказы или неполный ответ</dt><dd>30.3%</dd></div><div><dt>Запросы на уточнение</dt><dd>6.1%</dd></div><div><dt>Попадания в память</dt><dd>63/99</dd></div><div><dt>Запросы с лишними фрагментами</dt><dd>0/99</dd></div><div><dt>Срабатывания усечения</dt><dd>3/99</dd></div><div><dt>Пик объёма источников, байты</dt><dd>4882</dd></div><div><dt>Среднее / P95 шагов</dt><dd>2.52 / 4</dd></div><div><dt>Ошибки инструментов</dt><dd>3 / 249</dd></div><div><dt>Статусы</dt><dd>budget 3, clarify 6, conflict 6, ok 57, partial 3, unknown 18, withdrawn 6</dd></div></dl></section></div><h2>Рост тетради в сценарии GROW</h2><ol><li>Шаг 1 · 526 байт <meter min="0" max="4882" value="526"></meter></li><li>Шаг 2 · 1978 байт <meter min="0" max="4882" value="1978"></meter></li><li>Шаг 3 · 3430 байт <meter min="0" max="4882" value="3430"></meter></li><li>Шаг 4 · 4882 байт <meter min="0" max="4882" value="4882"></meter></li></ol>
+<p>Показатели рассчитаны из записанных трейсов. Намеренно вызванные таймауты включены в счётчик ошибок.
+Ответы выдаются целиком, поэтому TTFT равен E2E.</p>
+<p><a href="report.md">Отчёт</a> · <a href="summary.json">Метрики JSON</a> ·
+<a href="traces.jsonl">Трейсы JSONL</a></p></main></html>
