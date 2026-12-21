@@ -14,7 +14,8 @@ def migrate(db):
     for table in ("model_calls", "tool_calls"):
         fields = dict(COLUMNS)
         if table == "model_calls":
-            fields.update(finish_reason="TEXT", tools="TEXT")
+            fields.update(finish_reason="TEXT", tools="TEXT", stage="TEXT",
+                          cached_tokens="INTEGER", balance_rub="REAL")
         else:
             fields.update(model="TEXT", input_tokens="INTEGER", output_tokens="INTEGER",
                           reasoning_tokens="INTEGER", cost_rub="REAL")
