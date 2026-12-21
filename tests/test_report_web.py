@@ -26,6 +26,18 @@ class ReportPage(unittest.TestCase):
             self.assertEqual(web.wishes.read(s),"")
             self.assertEqual(web.wishes.read(s,general=True),"Общее")
 
+    def test_restart_allows_repeating_an_interrupted_update(self):
+        with closing(Store()) as store, store.db:
+            store.db.execute("""INSERT INTO editor_runs(book,operation,triggers,outcome,trace_id)
+                              VALUES('local','orphan','["s1.1","s1.2"]','running','t')""")
+        state = self.client.get("/knit/status").json()
+        self.assertEqual(state["state"], "interrupted")
+        self.assertTrue(state["rebuild"]["available"])
+        self.assertFalse(state["rebuild"]["active"])
+        self.assertIn("Обновить отчёт ещё раз", state["rebuild"]["error"])
+        with closing(Store()) as store:
+            self.assertEqual(web.rebuild.target(store), (2, 2, ["s1.1", "s1.2"]))
+
     def test_manual_report_controls(self):
         headers = {"origin":"http://localhost", "x-knit":"1"}
         state = self.client.get("/knit/status").json()["rebuild"]
