@@ -15,7 +15,124 @@ def contains(line, value):
     )
 
 
-class Book:
+class EvidenceView:
+    def __init__(self, mem):
+        self.db, self.book = mem.db, mem.book
+
+    def groups(self):
+        rows = self.db.execute("""
+            SELECT id,subject,key,value,source,version,
+                   line,day,confidence
+            FROM facts f JOIN verified ON fid=id
+            WHERE book=?
+            AND retracted_utc IS NULL
+            AND version=(
+                SELECT max(version) FROM sources
+                WHERE book=f.book AND name=f.source
+            )
+            ORDER BY id
+        """,(self.book,))
+
+        groups = {}
+
+        for i,s,k,x,a,v,n,d,c in rows:
+            groups.setdefault((s,k),[]).append(dict(
+                id=i,
+                value=x,
+                source=a,
+                version=v,
+                line=n,
+                date=d,
+                confidence=c
+            ))
+
+        return groups
+
+    def resolve(self, rows, choose=None, reason=""):
+        pair = self.db.execute(
+            "SELECT subject,key FROM facts WHERE id=?",
+            (rows[0]["id"],)
+        ).fetchone()
+
+        last = self.db.execute("""
+            SELECT max(id)
+            FROM facts JOIN verified ON fid=id
+            WHERE book=? AND subject=? AND key=?
+        """,(self.book,*pair)).fetchone()[0]
+
+        members = json.dumps([
+            last,[r["id"] for r in rows]
+        ])
+
+        clash = len({r["value"] for r in rows})>1
+
+        if choose is not None:
+            if (
+                not clash
+                or not reason.strip()
+                or choose not in [r["id"] for r in rows]
+            ):
+                raise ValueError("invalid decision")
+
+            self.db.execute("""
+                INSERT INTO decisions
+                (book,members,winner,reason)
+                VALUES(?,?,?,?)
+            """,(self.book,members,choose,reason))
+
+        decision = self.db.execute("""
+            SELECT winner,reason FROM decisions
+            WHERE book=? AND members=?
+            ORDER BY rowid DESC LIMIT 1
+        """,(self.book,members)).fetchone()
+
+        winner = (
+            decision[0] if decision
+            else None if clash
+            else rows[0]["id"]
+        )
+
+        return dict(
+            value=next(
+                (r["value"] for r in rows
+                 if r["id"]==winner),None
+            ),
+            status=(
+                "resolved" if decision
+                else "conflict" if clash
+                else "supported"
+            ),
+            current=winner,
+            reason=decision[1] if decision else "",
+            facts=rows
+        )
+
+
+def policy(mem):
+    """Return current decisions and excluded source lines without writes."""
+    db = mem.db
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='verified'").fetchone():
+        return {}, set()
+    blocked = set(db.execute("""
+        SELECT source,version,line FROM facts JOIN verified ON fid=id
+        WHERE book=? AND retracted_utc IS NOT NULL
+    """, (mem.book,)))
+    view = EvidenceView(mem)
+    decisions = {}
+    for pair, rows in view.groups().items():
+        if len({r["value"] for r in rows}) < 2:
+            continue
+        result = view.resolve(rows)
+        winner = result["current"]
+        if winner is not None:
+            decisions[pair] = winner, result["reason"]
+        for r in rows:
+            if r["id"] != winner:
+                blocked.add((r["source"], r["version"], r["line"]))
+    return decisions, blocked
+
+
+class Book(EvidenceView):
     def __init__(self, mem):
         self.mem = mem
         self.db = mem.db
@@ -112,94 +229,6 @@ class Book:
                 raise ValueError("metadata differs")
 
             return fid
-
-    def groups(self):
-        rows = self.db.execute("""
-            SELECT id,subject,key,value,source,version,
-                   line,day,confidence
-            FROM facts f JOIN verified ON fid=id
-            WHERE book=?
-            AND retracted_utc IS NULL
-            AND version=(
-                SELECT max(version) FROM sources
-                WHERE book=f.book AND name=f.source
-            )
-            ORDER BY id
-        """,(self.book,))
-
-        groups = {}
-
-        for i,s,k,x,a,v,n,d,c in rows:
-            groups.setdefault((s,k),[]).append(dict(
-                id=i,
-                value=x,
-                source=a,
-                version=v,
-                line=n,
-                date=d,
-                confidence=c
-            ))
-
-        return groups
-
-    def resolve(self, rows, choose=None, reason=""):
-        pair = self.db.execute(
-            "SELECT subject,key FROM facts WHERE id=?",
-            (rows[0]["id"],)
-        ).fetchone()
-
-        last = self.db.execute("""
-            SELECT max(id)
-            FROM facts JOIN verified ON fid=id
-            WHERE book=? AND subject=? AND key=?
-        """,(self.book,*pair)).fetchone()[0]
-
-        members = json.dumps([
-            last,[r["id"] for r in rows]
-        ])
-
-        clash = len({r["value"] for r in rows})>1
-
-        if choose is not None:
-            if (
-                not clash
-                or not reason.strip()
-                or choose not in [r["id"] for r in rows]
-            ):
-                raise ValueError("invalid decision")
-
-            self.db.execute("""
-                INSERT INTO decisions
-                (book,members,winner,reason)
-                VALUES(?,?,?,?)
-            """,(self.book,members,choose,reason))
-
-        decision = self.db.execute("""
-            SELECT winner,reason FROM decisions
-            WHERE book=? AND members=?
-            ORDER BY rowid DESC LIMIT 1
-        """,(self.book,members)).fetchone()
-
-        winner = (
-            decision[0] if decision
-            else None if clash
-            else rows[0]["id"]
-        )
-
-        return dict(
-            value=next(
-                (r["value"] for r in rows
-                 if r["id"]==winner),None
-            ),
-            status=(
-                "resolved" if decision
-                else "conflict" if clash
-                else "supported"
-            ),
-            current=winner,
-            reason=decision[1] if decision else "",
-            facts=rows
-        )
 
     def inspect(self,s,k):
         pair = (s.casefold(),k.casefold())

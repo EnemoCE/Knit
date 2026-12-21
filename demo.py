@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent import append_trace, run
+from knit_eval.reference_agent import append_trace, run
 from local_model import TransformersModel
-from notebook import Invalid, Notebook
+from knit_eval.reference_store import Invalid, Notebook
 
 
 def main():
