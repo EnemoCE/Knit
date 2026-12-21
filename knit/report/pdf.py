@@ -45,12 +45,30 @@ def _timeout():
                          "или выберите «Печать» → PDF.")
 
 
+def _print_html(html):
+    # Chrome hides closed details even on paper. Expand the generated disclosure
+    # widgets in the snapshot only, without relying on beforeprint JavaScript.
+    html = re.sub(r"<details(?=[\s>])", "<details open", html, flags=re.I)
+
+    # Relative app links would disclose the temporary file path in PDF annotations.
+    # Match only opening anchors emitted by page_html, never quoted report text.
+    def public_href(attr):
+        url = attr[1].strip("\"'").lower()
+        return attr[0] if url.startswith(("#", "https://", "http://")) else ""
+
+    def anchor(tag):
+        return re.sub(r"""\s+href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", public_href, tag[0], flags=re.I)
+
+    return re.sub(r"<a\s[^>]*>", anchor, html, flags=re.I)
+
+
 def pdf_bytes(html: str) -> bytes:
     """Print trusted page_html output, never raw user HTML or URLs. Run off the event loop."""
     browser, timeout = _browser(), _timeout()
     # Keep only inline formatting. The interactive page's scripts never need to run.
     policy = """<meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">"""
+    html = _print_html(html)
     head = re.search(r"<head\b[^>]*>", html, re.I)
     pos = head.end() if head else 0
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "SYSTEMROOT")
