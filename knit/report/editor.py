@@ -113,8 +113,7 @@ def auto_summary(before, after):
 
 
 class Draft:
-    def __init__(self, versions, report, visible, *, restructure=False):
-        self.restructure = restructure
+    def __init__(self, versions, report, visible):
         self.versions, self.title = versions, report.title
         self.sections, self.visible = list(report.sections), visible
         self.pending = set()
@@ -127,8 +126,6 @@ class Draft:
 
     def apply(self, name, args, *, replay=False):
         if name == "open_source":
-            if self.restructure:
-                raise ValueError("Перестройка выполняется без чтения источников")
             text, exchange = self.versions.open_source(args["ref"])
             return dict(text=escape_source(text), exchange=[(a, r, escape_source(t)) for a, r, t in exchange],
                         status=exchange.status, replaced_by=exchange.replaced_by, replaces=exchange.replaces)
@@ -213,7 +210,6 @@ class Draft:
 
 
 async def step(store, client, messages, info, state, ref):
-    tools = [t for t in TOOLS if not state.get("restructure") or t["function"]["name"] != "open_source"]
     start = time.monotonic()
     elapsed = lambda: round((time.monotonic()-start)*1000)
     usage, calls, text = {}, [], ""
@@ -222,7 +218,7 @@ async def step(store, client, messages, info, state, ref):
     try:
         if store.track_spend:
             spend.check()
-        async for part in client.astream(messages, tools=tools):
+        async for part in client.astream(messages, tools=TOOLS):
             meta = part.response_metadata
             usage.update(meta.get("raw_usage") or {})
             finish = meta.get("finish_reason") or finish
@@ -248,7 +244,7 @@ async def step(store, client, messages, info, state, ref):
         output = journal.pack(dict(content=text, tool_calls=calls)) if calls else text
         store.finish(int(ref[1:].split(".")[0]), ref, model, messages, output, usage, elapsed(),
                      error, caller="editor", ttft_ms=first, finish_reason=finish, meta=info,
-                     state_read=state, tools=tools)
+                     state_read=state, tools=TOOLS)
     if error:
         raise RuntimeError(error)
     return text.strip(), calls, model
@@ -294,8 +290,7 @@ def restore(store, draft, operation, base):
 
 
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
-               steps=12, seconds=600, threshold=6000, preview=2000, resume=None,
-               draft_report=None, restructure=False, wishes=""):
+               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes=""):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -323,19 +318,13 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
     try:
         previous = versions.get()
         base = previous.number if previous else 0
-        report = previous.report if previous else Report(title, ())
-        if draft_report is not None:
-            report = draft_report
-        if restructure:
-            messages = [dict(role="system", content=PROMPT),
-                        dict(role="user", content=report.render()+"\n\n"+prompt("restructure"))]
-            visible, sources = {s.id for s in report.sections}, []
-        else:
-            messages, visible, sources = inputs(store, report, triggers, threshold, preview)
+        original = previous if repeat_base is None else (versions.get(repeat_base) if repeat_base else None)
+        report = original.report if original else Report(title, ())
+        messages, visible, sources = inputs(store, report, triggers, threshold, preview)
         if wishes.strip():
             messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(wishes)
                                       + "\n\n" + messages[1]["content"])
-        draft = Draft(versions, report, visible, restructure=restructure)
+        draft = Draft(versions, report, visible)
         resumed_from = None
         if resume:
             old_inputs = db.execute("SELECT triggers FROM editor_runs WHERE book=? AND operation=?",
@@ -351,9 +340,9 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
-                         history_messages=0 if restructure else len(triggers), chat_span=origin)
-            if draft_report is not None:
-                state.update(restructure=restructure, operation=operation.split(":")[0])
+                         history_messages=len(triggers), chat_span=origin)
+            if repeat_base is not None:
+                state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
             if resumed_from:
                 state["resumed_from"] = resumed_from
             remaining = seconds - (time.monotonic() - start)
@@ -398,14 +387,15 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                     continue
                 outcome = "rejected"
                 raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
-            if draft_report is not None:
-                # Only the job owner publishes. Intermediate IDs exist in memory only.
-                outcome = "draft"
-                if restructure:
-                    return snapshot
-                return Report(snapshot.title, tuple(replace(s, id=f"sec-{i}")
-                                                    for i,s in enumerate(snapshot.sections,1)))
-            if unchanged:
+            if repeat_base is not None:
+                if not snapshot.sections:
+                    raise ValueError("Повтор не создал отчёт")
+                # A section removed in the attempt being repeated needs a fresh ID.
+                valid = {s.id for s in previous.report.sections} if previous else set()
+                snapshot = Report(snapshot.title, tuple(s if s.id in valid else replace(s,id="new")
+                                                        for s in snapshot.sections))
+                summary = "Повтор обновления. " + summary
+            elif unchanged:
                 outcome = "unchanged"
                 return None
             version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
@@ -434,8 +424,6 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         summary = f"Запрос редактора №{count}. Обновление прервано ({type(exc).__name__})."
         raise
     finally:
-        if draft_report is not None and outcome != "draft":
-            outcome = "failed_draft"
         with db:
             db.execute("""UPDATE editor_runs SET outcome=?,summary=?,steps=?,cost_rub=?,elapsed_ms=?,version=?
                           WHERE book=? AND operation=?""",

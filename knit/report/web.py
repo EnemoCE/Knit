@@ -27,7 +27,7 @@ def status(store, thread=None):
     Versions(store)
     latest = store.db.execute("SELECT max(number) FROM report_versions WHERE book=?", (store.book,)).fetchone()[0]
     row = store.db.execute("""SELECT outcome FROM editor_runs WHERE book=?
-                           AND outcome NOT IN ('draft','failed_draft') ORDER BY rowid DESC LIMIT 1""",
+                           ORDER BY rowid DESC LIMIT 1""",
                            (store.book,)).fetchone()
     state = row[0] if row else "idle"
     failures = queue.failures(store, list(queue.pending(store))) if opts["enabled"] else {}
@@ -124,12 +124,12 @@ def install(app):
                         SELECT book,id FROM chat_threads WHERE book=? AND id=?""",(store.book, thread))
             elif action == "retry":
                 queue.schedule(store,retry=True)
-            elif action in ("regenerate", "restructure", "stop"):
+            elif action in ("repeat", "stop"):
                 try:
                     if action == "stop":
                         rebuild.stop(store)
                     else:
-                        rebuild.start(store,action)
+                        rebuild.start(store)
                 except (ValueError,RuntimeError) as exc:
                     raise HTTPException(409, str(exc)) from None
             else:

@@ -43,8 +43,8 @@ def configure(store, *, batch=None, offer=None, start=False):
             ) WHERE book=?""", (store.book, store.book))
 
 
-def pending(store, *, all_pairs=False):
-    done = set() if all_pairs else {ref for refs, in store.db.execute("""SELECT triggers FROM editor_runs
+def pending(store):
+    done = {ref for refs, in store.db.execute("""SELECT triggers FROM editor_runs
                 WHERE book=? AND outcome IN ('ok','unchanged') UNION ALL
                 SELECT triggers FROM report_versions WHERE book=?""", (store.book,store.book))
             for ref in json.loads(refs)}
@@ -65,7 +65,7 @@ def failures(store, rows):
     groups = {}
     for raw, operation, reason in store.db.execute("""
             SELECT triggers,operation,summary FROM editor_runs WHERE book=?
-            AND outcome NOT IN ('ok','unchanged','running','draft','failed_draft') ORDER BY rowid""",(store.book,)):
+            AND outcome NOT IN ('ok','unchanged','running') ORDER BY rowid""",(store.book,)):
         refs = tuple(json.loads(raw))
         if set(refs[1::2]) <= active:
             groups[refs] = (groups.get(refs,(0,))[0]+1, operation, reason)
@@ -96,7 +96,9 @@ async def drain(store, client_factory=model_client, *, retry=False):
                 triggers = [ref for _, pair, _ in rows[:batch] for ref in pair]
             previous = failed.get(tuple(triggers))
             try:
+                from .model_options import storage
                 await edit(store, client_factory(), triggers, uuid4().hex,
+                           wishes=storage(store).get("wishes",""),
                            resume=previous[1] if previous else None)
             except (RuntimeError, ValueError, TimeoutError, asyncio.TimeoutError):
                 if not previous or failures(store, rows).get(tuple(triggers), (0,))[0] <= previous[0]:
