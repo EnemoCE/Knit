@@ -122,6 +122,8 @@ class AccountsTest(unittest.TestCase):
         for path in ("/report/mine?format=pdf", "/knit/status", "/threads", "/admin", "/dashboard"):
             self.assertEqual(self.reader.get(path).status_code, 401)
         self.assertEqual(self.reader.get("/").headers["location"], "/login")
+        # A no-referrer policy would produce Origin: null on native form POST.
+        self.assertEqual(self.reader.get("/login").headers["referrer-policy"], "same-origin")
         with self.assertRaises(WebSocketDisconnect):
             with self.reader.websocket_connect("/ws/socket.io"):
                 self.fail("anonymous websocket")

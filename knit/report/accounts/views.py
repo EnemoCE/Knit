@@ -116,7 +116,7 @@ def page(title, html, *, wide=False, fragment=False):
     padding:12px;border-bottom:1px solid #e4e6f0}}td button{{font-size:13px;padding:5px}}
     small{{color:#5d6177}}table{{border-collapse:collapse}}</style>
     <main><strong>Knit</strong><h1>{title}</h1>{html}</main>{script}</html>""",
-    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
              "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; "
              "style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"})
 
@@ -155,9 +155,12 @@ def admin_page(accounts, admin):
             else:
                 commands = [("block", "Заблокировать")]
                 if row["confirmed"]:
-                    commands.append(("recover", "Сброс пароля"))
+                    if not accounts.demo:
+                        commands.append(("recover", "Сброс пароля"))
                     if not row["admin"]:
                         commands.append(("promote", "Сделать админом"))
+                else:
+                    commands.append(("invite", "Пригласить снова"))
         buttons = "".join(f'<button name="action" value="{key}">{text}</button>' for key, text in commands)
         body += f"""<tr><td>{label}</td><td>{'да' if row['confirmed'] else 'нет'}</td>
         <td>{row['created']}</td><td>{row['last_login'] or '—'}</td><td>{row['chats']}</td>
@@ -227,8 +230,11 @@ def install(app):
         if path == "/register" and not password_ok(password):
             return form(path, "Нужен пароль длиной от 12 до 256 символов.")
         await deliver(request, tasks, email, action, password)
-        if accounts.demo and action == "recover":
-            return page("Локальная проверка", "Для сброса пароля обратитесь к владельцу сервера." + NAV)
+        if accounts.demo:
+            notice = ("Для сброса пароля обратитесь к владельцу сервера." if action == "recover" else
+                      "Попросите администратора передать ссылку для подтверждения регистрации. "
+                      "Ссылка действует один час.")
+            return page("Локальная проверка", notice + NAV)
         return page("Проверьте почту", NOTICE + NAV)
 
     for path in PUBLIC:
@@ -264,6 +270,8 @@ def install(app):
         data = await request.form()
         action = str(data.get("action", ""))
         if action in ("invite", "recover"):
+            if not accounts.limit(actor.subject, inputs(data)[0], "admin-" + action):
+                raise HTTPException(429)
             await deliver(request, tasks, inputs(data)[0], action)
         elif not accounts.change(actor.subject, str(data.get("uid", "")), action):
             raise HTTPException(400)
