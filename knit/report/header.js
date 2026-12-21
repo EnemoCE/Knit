@@ -4,6 +4,16 @@
   panel.hidden = true;
   panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-retry" hidden>Повторить</button><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
+  const actions = document.createElement("div");
+  actions.className = "knit-actions";
+  actions.innerHTML = '<button data-job="regenerate">Сгенерировать заново</button><button data-job="restructure">Привести в порядок</button><button data-job="stop" hidden>Остановить</button><small role="alert"></small>';
+  panel.querySelector("header").after(actions);
+  const [regenerate, restructure, stop] = actions.querySelectorAll("button");
+  const warning = actions.querySelector("small");
+  const confirmJob = document.createElement("dialog");
+  confirmJob.id = "knit-confirm";
+  confirmJob.innerHTML = '<form method="dialog"><strong></strong><p></p><button value="cancel" autofocus>Отмена</button> <button value="run">Начать</button></form>';
+  panel.append(confirmJob);
   const offer = document.createElement('section');
   offer.id = "knit-offer";
   offer.hidden = true;
@@ -18,6 +28,15 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:24px}
+    .knit-actions:not([hidden]) {display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px}
+    #knit-panel .knit-actions button {color:#493eb3;background:#f3f1ff;font-size:13px}
+    #knit-panel button:disabled {opacity:.55;cursor:default}
+    .knit-actions small {width:100%;color:#932f2f}
+    .knit-actions small:empty {display:none}
+    #knit-confirm {margin:auto;padding:22px;border-radius:16px;width:min(410px,94vw);background:white;color:#232638}
+    #knit-confirm::backdrop {background:#15163666}
+    #knit-panel #knit-confirm p {white-space:pre-line;margin:12px 0 18px;font-size:15px;padding:0}
+    #knit-panel #knit-confirm button[value=run] {background:#554bd8;color:white}
     #knit-panel iframe {width:100%;flex:1;border:0}
     #knit-offer {position:fixed;bottom:110px;right:24px;width:min(380px,90vw);border-radius:16px;box-shadow:0 10px 64px #0002;padding:20px}
     #knit-offer p {margin:8px 0 14px;font-size:14px;line-height:1.55}
@@ -48,10 +67,18 @@
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
+    const job=state.rebuild;
+    actions.hidden=!state.version && !job.total;
+    regenerate.disabled=job.active || state.state==="running" || !job.total;
+    restructure.disabled=job.active || state.state==="running" || !state.version;
+    stop.hidden=!job.active;
+    warning.textContent=job.error || "";
     const failed = state.state!=="running" && state.skipped>0;
-    retry.hidden = !failed;
+    retry.hidden = !failed || job.active;
     status.textContent = failed ? "Не все ответы учтены" : state.state==="running" ? "Обновляется…" :
       state.version ? "Версия "+state.version : "Ждём обновления";
+    if(job.active) status.textContent=job.mode==="restructure" ? "Перестраиваем…" :
+      "Обработано "+job.done+" из "+job.total+" ответов";
     const hint = panel.querySelector("p");
     hint.hidden = !!state.version && !failed;
     hint.textContent = failed ? "Ответов вне отчёта: "+state.skipped+". Нажмите «Повторить», чтобы продолжить с сохранённых правок. При ошибке модели верните модель по умолчанию в настройках." :
@@ -71,6 +98,10 @@
         manual=muted=false;
       }
       const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"}});
+      if(r.status===409) {
+        window.alert((await r.json()).detail);
+        return;
+      }
       if(!r.ok) throw Error();
       const next = await r.json();
       if(thread===threadId() && (post || !inFlight)) apply(next);
@@ -85,6 +116,23 @@
   };
   panel.querySelector("#knit-close").onclick = ()=>toggle(false);
   retry.onclick=()=>sync("retry");
+  for(const action of [regenerate,restructure]) action.onclick=()=>{
+    const job=state.rebuild;
+    confirmJob.dataset.job=action.dataset.job;
+    confirmJob.returnValue="cancel";
+    confirmJob.querySelector("strong").textContent=action.textContent+"?";
+    const price=job.estimate==null ? "Для оценки цены пока мало данных." :
+      "По прошлым запускам это примерно "+number.format(job.estimate)+" ₽. Итоговая цена может отличаться.";
+    confirmJob.querySelector("p").textContent=(action===regenerate ?
+      "Редактор заново прочитает все чаты этой тетради. Ответов для обработки — "+job.total+". "+price :
+      "Редактор перестроит последнюю версию отчёта, сохранив содержание и ссылки. Переписку он перечитывать не будет. Вызов модели платный.")+
+      "\n\nРезультат сохранится как новая версия. Предыдущие останутся доступны.";
+    confirmJob.showModal();
+  };
+  confirmJob.onclose=()=>{
+    if(confirmJob.returnValue==="run" && !inFlight) sync(confirmJob.dataset.job);
+  };
+  stop.onclick=()=>{if(!inFlight)sync("stop")};
   offer.querySelector("#knit-begin").onclick = ()=>{if(!inFlight)sync("start")};
   offer.querySelector("#knit-later").onclick = ()=>{manual=false;muted=true;offer.hidden=true;sync("dismiss")};
   const spending = document.createElement('button');
