@@ -14,7 +14,6 @@ from .bibliography import heading
 from .versions import Report, Section, Versions
 
 PROMPTS = Path(__file__).with_name("prompts")
-PROMPT = (PROMPTS / "editor.md").read_text(encoding="utf-8")
 TOOLS = json.loads((PROMPTS / "editor-tools.json").read_text(encoding="utf-8"))
 
 
@@ -76,7 +75,7 @@ def inputs(store, report, triggers, threshold, preview=2000):
     if not report.sections:
         current = report_size.Size(current.chat, 0, 0)
     blocks.append(current.instruction())
-    messages = [dict(role="system", content=PROMPT),
+    messages = [dict(role="system", content=(PROMPTS / "editor.md").read_text(encoding="utf-8")),
                 dict(role="user", content=rendered + "\n\n# Новый обмен\n" + "\n\n".join(blocks))]
     return messages, visible, sorted(refs)
 
@@ -86,7 +85,7 @@ def validate_tables(body):
     outside = re.sub(r"<src\s[^>]*>.*?</src>", "", body, flags=re.S)
     outside = re.sub(r"^```.*?^```[^\n]*", "", outside, flags=re.S | re.M)
     if re.search(r"^.*\|.*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*\|[ \t]*:?-+", outside, re.M):
-        raise ValueError("Таблица без общей ссылки. Оберните всю таблицу одним тегом src с адресами источников.")
+        raise ValueError("Таблица без общей ссылки. Оберните таблицу одним тегом src. Для материала укажите один адрес и цитату q.")
 
 
 def validate_text(text, source):
@@ -171,7 +170,7 @@ class Draft:
             return dict(skipped="Раздел выключен в настройках.")
         if not replay:
             findings.validate(section, self.versions.store)
-        body, fragments = canonical_body(section.body, self.versions.source)
+        body, fragments = canonical_body(section.body, self.versions.source, require_quotes=not replay)
         section = replace(section, body=body)
         validate_tables(section.body)
         if not replay:

@@ -46,7 +46,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_validation_retry_journal_and_duplicate(self):
         model = Model(write('<src ref="s1.2" q="нет">текст</src>'),
-                      write('<src ref="s1.2 d1">Данные</src>'), "Добавлены итоги")
+                      write('<src ref="s1.2" q="Начало">Отсюда</src> <src ref="d1" q="данные">Данные</src>'), "Добавлены итоги")
         with patch.dict("os.environ", {"KNIT_API_KEY":"fake-never-log-this"}):
             v = await self.run_model(model)
         self.assertIn("не найдена", model.requests[1][-1]["content"])
@@ -204,7 +204,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_reject_existing_address_only_outside_attributes(self):
         bad = write("В материале d1 и ответе s1.2")
-        good = write('D2-рецепторы, d777 <src ref="d1">Факт</src>')
+        good = write('D2-рецепторы, d777 <src ref="d1" q="новые данные">Факт</src>')
         client = Model(bad,good,dict(id="f",name="finish",args={"summary":"Готово"}))
         v=await self.run_model(client)
         self.assertIn("служебный адрес",client.requests[1][-1]["content"])

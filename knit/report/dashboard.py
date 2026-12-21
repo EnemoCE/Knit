@@ -13,6 +13,7 @@ from statistics import mean
 
 from markdown_it import MarkdownIt
 
+from .markup import count_links
 from .versions import Report, Section
 
 
@@ -48,6 +49,25 @@ def _versions(db, tables, books):
             report = Report(snapshot["title"], tuple(Section(**s) for s in snapshot["sections"]))
             versions[book, row["number"]] = (len(report.sections), len(report.render()))
     return versions
+
+
+def _links(db, tables, book, operations):
+    """Number reports locally to keep notebook IDs, titles and quotes out of exports."""
+    if "report_versions" not in tables:
+        return []
+    join = "LEFT JOIN reports r ON r.id=v.book" if "reports" in tables else ""
+    owner = "coalesce(r.owner,v.book)" if join else "v.book"
+    rows = db.execute(f"""SELECT v.book,v.number,v.snapshot,v.operation,{owner}
+                       FROM report_versions v {join}
+                       WHERE (? IS NULL OR {owner}=?) ORDER BY v.rowid""", (book, book))
+    groups, groups_data = {}, []
+    for key, number, raw, operation, notebook in rows:
+        index = groups.setdefault(key, len(groups) + 1)
+        if operations is not None and (notebook, operation) not in operations:
+            continue
+        links = count_links(section["body"] for section in json.loads(raw)["sections"])
+        groups_data.append((index, number, links.materials, links.quoted, links.messages))
+    return sorted(groups_data)
 
 
 def _materials(db, book, number):
@@ -142,7 +162,8 @@ def metrics(db, *, book=None, stage=None, since=None, until=None):
                 hits += op in later_write
     attempted = {(r["book"], r["trace_id"]) for r in runs.values()}
     completed = {(r["book"], r["trace_id"]) for r in runs.values() if r["outcome"] in ("ok", "unchanged")}
-    return dict(traces=len(traces), chat=chat_time, editor=edit_time, costs=costs, missing=missing,
+    links = _links(db, tables, book, set(editor_calls) if stage or since or until else None)
+    return dict(links=links, traces=len(traces), chat=chat_time, editor=edit_time, costs=costs, missing=missing,
                 running=len(running), editor_costs=editor_costs,
                 steps=[r["steps"] for r in runs.values()], requests=requests, memory=memory,
                 rates={"Сбой обновления": (len(attempted - completed), len(attempted)),
@@ -183,6 +204,14 @@ def markdown(data):
     lines += ["", "## Рост отчёта", "", "| Версия | Знаков в отчёте | Знаков в материалах | Запросы |",
               "|---:|---:|---:|---:|"]
     lines += [f"| {v} | {report} | {materials} | {count} |" for v,report,materials,count in data["memory"]]
+    lines += ["", "## Цитаты по версиям", "",
+              "| Отчёт | Версия | Ссылки на материалы | С цитатой | Доля | На реплики |",
+              "|---:|---:|---:|---:|---:|---:|"]
+    for index, version, materials, quoted, messages in data["links"]:
+        share = _fmt(100 * quoted / materials) + " %" if materials else "—"
+        lines.append(f"| {index} | {version} | {materials} | {quoted} | {share} | {messages} |")
+    lines += ["", "Считаем каждую ссылку с явно указанной цитатой. На странице старой версии "
+              "могут дополнительно отображаться дословные выдержки из текста раздела."]
     lines += ["", "Процентили по ближайшему рангу. Прочерк означает отсутствие измерений.",
               "Для цены суммируются все вызовы одного трейса с ответом и сохранённой версией.",
               "Сбой обновления учитывается один раз на трейс, если все завершённые попытки редактора неудачны.",

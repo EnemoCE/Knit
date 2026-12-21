@@ -26,7 +26,7 @@ class ReplayTest(unittest.IsolatedAsyncioTestCase):
                         s.db.execute("INSERT INTO model_calls(book,caller,trace_id,reply_ref) VALUES ('test','chat',?,?)",
                                      (str(i),f"s{i}.2"))
             before = path.read_bytes()
-            model = Model(write('<src ref="d1">Факт</src>'),"Добавлен раздел","Без изменений")
+            model = Model(write('<src ref="d1" q="Материал 1">Факт</src>'),"Добавлен раздел","Без изменений")
             async def run(count):
                 await replay(src, out, count, client_factory=lambda: model)
             with self.assertRaises(ValueError):

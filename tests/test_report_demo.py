@@ -49,7 +49,7 @@ class Demo(unittest.IsolatedAsyncioTestCase):
         with closing(Store()) as s:
             report_queue.configure(s, start=True)
             wishes.save(s, "Покажи метод")
-            editor = Model(write('<src ref="d1">Текст.</src>\\n\\n### Подробности\\n\\nМетод'), "Готово")
+            editor = Model(write('<src ref="d1" q="Полный текст.">Текст.</src>\\n\\n### Подробности\\n\\nМетод'), "Готово")
             await report_queue.drain(s, lambda: editor)
             request = editor.requests[0][1]["content"]
             self.assertLess(request.index("Короче"), request.index("Покажи метод"))

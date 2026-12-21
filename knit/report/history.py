@@ -14,7 +14,7 @@ from fastapi import HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from . import claims, editor, model_options, rebuild, render, report_queue as queue, wishes
-from .markup import local_time, reader_text
+from .markup import Citations, LinkCounts, local_time, parse, reader_text
 from .store import Store
 from .versions import Versions
 
@@ -155,6 +155,20 @@ def _duration(ms):
     return f"{(ms or 0) / 1000:.1f} с".replace(".", ",")
 
 
+def _visible_links(version, source):
+    """Match the bibliography, including legacy verbatim excerpts without q."""
+    citations = Citations(source, for_html=True)
+    try:
+        for section in version.report.sections:
+            parse(section.body, source, citations=citations)
+    except ValueError:
+        # A missing source in a historical version must not block a newer one.
+        return None
+    papers = sum(item.ref.startswith("d") for item, *_ in citations.links.values())
+    quotes = sum(len(citations.quotes.get(ref, ())) for ref in citations.papers)
+    return LinkCounts(papers, quotes, len(citations.links) - papers)
+
+
 def panel(versions, pages, current):
     from .web import message_link
     answers = _answers(versions)
@@ -162,6 +176,12 @@ def panel(versions, pages, current):
     missing = len(unanswered(versions, answers)) // 2
     path = quote(_id(versions), safe="")
     body = [f'<nav id="knit-history" aria-label="История" data-report="{path}" data-base="{base}">']
+    if current > 1:
+        counts = {v.number: _visible_links(v, versions.source)
+                  for v in pages if v.number in (current - 1, current)}
+        if (counts.get(current) and counts.get(current - 1)
+                and (warning := counts[current].warning(counts[current - 1]))):
+            body.append(f'<div class="omitted"><strong>{warning}</strong></div>')
     if missing:
         body.append(f'<div class="omitted">После возврата не учтены ответы: {missing} · '
                     f'<button type="button" data-catchup="{missing}">Учесть</button></div>')

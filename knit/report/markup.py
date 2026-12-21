@@ -170,9 +170,9 @@ def fragment(ref, text, quote=None):
     return Fragment(ref, start, end-start, text[start:end], hashlib.sha256(text.encode()).hexdigest(), method)
 
 
-def canonical_body(body, source):
+def canonical_body(body, source, *, require_quotes=False):
     """Validate before replacing q attributes, then preserve the source spelling."""
-    _, fragments = parse(body, source)
+    _, fragments = parse(body, source, require_quotes=require_quotes)
     matches = iter(fragments)
     def rewrite(tag):
         attrs = list(ATTRIBUTE.finditer(tag[0]))
@@ -210,7 +210,42 @@ def _opening(body, pos):
     return end.end(), refs, quote
 
 
-def parse(body, source, *, citations=None):
+@dataclass(frozen=True)
+class LinkCounts:
+    materials: int
+    quoted: int
+    messages: int
+
+    def warning(self, prior):
+        if self.quoted < prior.quoted:
+            return f"В этой версии стало меньше цитат статей: {prior.quoted} → {self.quoted}."
+        if self.quoted * prior.materials < prior.quoted * self.materials:
+            return (f"Снизилась доля ссылок с цитатой: {prior.quoted}/{prior.materials} → "
+                    f"{self.quoted}/{self.materials}.")
+        return ""
+
+
+def count_links(bodies):
+    """Count occurrences from validated snapshots, including historical multi-reference tags.
+
+    report_fragments cannot distinguish a quote of the entire source from a bare ref.
+    """
+    materials = quoted = messages = 0
+    for body in bodies:
+        for tag in TAG.finditer(body):
+            if tag[0] != "<src":
+                continue
+            _, refs, quote = _opening(body, tag.end())
+            for ref in refs:
+                if ref.startswith("d"):
+                    materials += 1
+                    quoted += bool(quote)
+                else:
+                    messages += 1
+    return LinkCounts(materials, quoted, messages)
+
+
+def parse(body, source, *, citations=None, require_quotes=False):
     """Return human Markdown and fragments in link order. source is Store.source."""
     display = reader_text
     if citations:
@@ -237,8 +272,19 @@ def parse(body, source, *, citations=None):
         for ref in refs:
             if not re.fullmatch(ADDRESS, ref):
                 raise ValueError(f"Неверный адрес источника {ref}")
-            text, _ = citations.source(ref)
+            text, exchange = citations.source(ref)
+            material = require_quotes and ref.startswith("d")
+            if material:
+                meta = getattr(exchange, "metadata", {})
+                title = escape_source(meta.get("title") or meta.get("name") or "Материал")
+                if not quote:
+                    raise ValueError(f"Ссылка {ref} («{title}»). В отдельном теге src укажи один адрес "
+                                     "и добавь q — дословную фразу из этой работы.")
             item = fragment(ref, text, quote)
+            if (material and not meta.get("full") and meta.get("abstract")
+                    and item.text not in meta["abstract"]):
+                raise ValueError(f"Ссылка {ref} («{title}»). Доступна только аннотация. "
+                                 "В q приведи дословную фразу из аннотации.")
             fragments.append(item)
             # Some old drafts append a verbatim excerpt after a complete claim.
             # Keep authored claims, tables, standalone quotations and source offsets.
