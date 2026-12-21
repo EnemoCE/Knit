@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Append-only chat journal. Addresses are local to a book."""
-import json
+import time
+from uuid import uuid4
+
+from . import journal
 import os
 import re
 from pathlib import Path
@@ -28,6 +31,12 @@ class Store:
                 book TEXT, num INTEGER, name TEXT, version INTEGER, message TEXT,
                 created TEXT DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(book, num));
+            CREATE TABLE IF NOT EXISTS chat_papers(
+                book TEXT, paper_id TEXT, url TEXT, title TEXT, full INTEGER, num INTEGER,
+                PRIMARY KEY(book,paper_id), UNIQUE(book,num));
+            CREATE TABLE IF NOT EXISTS tool_calls(
+                book TEXT, user_ref TEXT, name TEXT, input TEXT, output TEXT,
+                elapsed_ms INTEGER, error TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE IF NOT EXISTS model_calls(
                 book TEXT, caller TEXT, model TEXT, request TEXT, response TEXT,
                 input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER,
@@ -37,6 +46,8 @@ class Store:
         # Preserve early T1 journals that predate the currency suffix.
         if any(col[1] == "cost" for col in self.db.execute("PRAGMA table_info(model_calls)")):
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
+
+        journal.migrate(self.db)
 
     def close(self):
         self.memory.close()
@@ -95,7 +106,9 @@ class Store:
     def materials(self, ref):
         rows = self.db.execute("""
             SELECT 'd'||num,name,version FROM chat_documents
-            WHERE book=? AND message=? ORDER BY num
+            WHERE book=? AND message=? AND num NOT IN
+              (SELECT num FROM chat_papers WHERE book=chat_documents.book)
+            ORDER BY num
         """, (self.book, ref))
         return [(address, name, self._body(name, version)) for address, name, version in rows]
 
@@ -130,19 +143,53 @@ class Store:
         """, (self.book, session, start, start + 1)).fetchall()
         return text if body is None else body, exchange
 
-    def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None):
-        """Commit a complete answer and its accounting together, or just a failed call."""
+    def paper(self, key):
+        row = self.db.execute("""
+            SELECT num,title,url,full FROM chat_papers WHERE book=? AND paper_id=?
+        """, (self.book, key)).fetchone()
+        if row:
+            num, title, url, full = row
+            ref = f"d{num}"
+            return dict(ref=ref, title=title, url=url, full=bool(full), text=self.source(ref)[0])
+
+    def save_paper(self, user_ref, paper):
+        key = paper["id"]
+        name = "paper-" + key
+        body = "\n".join(str(paper[k]) for k in ("title", "authors", "year", "journal",
+                                                  "url", "abstract", "body") if paper.get(k))
+        version = self.memory.put(name, body)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.paper(key):
+                num = self.db.execute(
+                    "SELECT coalesce(max(num),0)+1 FROM chat_documents WHERE book=?",
+                    (self.book,)).fetchone()[0]
+                self.db.execute("INSERT INTO chat_documents(book,num,name,version,message) VALUES(?,?,?,?,?)",
+                                (self.book, num, name, version, user_ref))
+                self.db.execute("INSERT INTO chat_papers VALUES(?,?,?,?,?,?)",
+                                (self.book, key, paper["url"], paper["title"], paper["full"], num))
+        return self.paper(key)
+
+    def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,
+               *, caller="chat", ttft_ms=None, finish_reason=None, meta=None,
+               state_read=None, tools=None):
+        """Keep intermediate calls in the journal, only final answers in the transcript."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             ref = None
-            if not error:
+            if not error and caller == "chat" and finish_reason != "tool_calls":
                 ref = self._append(session, "assistant", reply)
-            self.db.execute("""
-                INSERT INTO model_calls(book,caller,model,request,response,input_tokens,
-                    output_tokens,reasoning_tokens,cost_rub,elapsed_ms,error,user_ref,reply_ref)
-                VALUES(?,'chat',?,?,?,?,?,?,?,?,?,?,?)
-            """, (self.book, model, json.dumps(messages, ensure_ascii=False), reply,
-                  usage.get("prompt_tokens"), usage.get("completion_tokens"),
-                  (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-                  usage.get("cost"), elapsed_ms, error, user_ref, ref))
+            if meta is None:
+                meta = journal.metadata(uuid4().hex, messages, temperature=None, max_tokens=None,
+                                        started_ms=round(time.time()*1000) - elapsed_ms)
+            journal.insert(self.db, "model_calls", book=self.book, caller=caller, model=model,
+                           request=journal.pack(messages), response=reply,
+                           input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
+                           reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                           cost_rub=usage.get("cost_rub", usage.get("cost")), elapsed_ms=elapsed_ms,
+                           error=error, user_ref=user_ref, reply_ref=ref, ttft_ms=ttft_ms,
+                           finish_reason=finish_reason, kind=caller, outcome=journal.outcome(error),
+                           state_read=journal.pack(state_read or {}),
+                           state_written=journal.pack({"message": ref} if ref else {}),
+                           tools=journal.pack(tools or []), **meta)
             return ref
