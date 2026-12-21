@@ -5,7 +5,6 @@ import json
 import re
 import time
 from dataclasses import replace
-from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,20 +17,15 @@ PROMPT = (PROMPTS / "editor.md").read_text(encoding="utf-8")
 TOOLS = json.loads((PROMPTS / "editor-tools.json").read_text(encoding="utf-8"))
 
 
-@lru_cache(maxsize=1)
-def tokenizer():
-    path = Path("runs/tokenizer.json")
-    if path.exists():
-        from tokenizers import Tokenizer
-        return Tokenizer.from_file(str(path))
-
-
 def size(text):
-    tok = tokenizer()
-    return len(tok.encode(text).ids) if tok else (len(text.encode()) + 2) // 3
+    return (len(text.encode()) + 2) // 3
 
 
-def inputs(store, report, triggers, threshold):
+def prompt(name):
+    return (PROMPTS / f"editor-{name}.md").read_text(encoding="utf-8").strip()
+
+
+def inputs(store, report, triggers, threshold, preview=2000):
     blocks, refs, works = [], set(triggers), []
     for ref in triggers:
         text, exchange = store.source(ref)
@@ -45,7 +39,10 @@ def inputs(store, report, triggers, threshold):
             WHERE book=? AND message=? ORDER BY num""", (store.book, ref)):
             refs.add(f"d{num}")
             works.append(name.casefold())
-            blocks.append(f"[d{num}] {escape_source(name)}\n{escape_source(store.source(f'd{num}')[0])}")
+            body = store.source(f"d{num}")[0]
+            suffix = "…" if preview and len(body)>preview else ""
+            blocks.append(f"[d{num}] {escape_source(name)} (≈ {size(body)} токенов)\n"
+                          + escape_source(body[:preview] if preview else body) + suffix)
     rendered = report.render()
     visible = {s.id for s in report.sections}
     if size(rendered) > threshold:
@@ -142,6 +139,8 @@ class Draft:
         try:
             result = self.apply(name, args)
             self.pending.discard(target)
+            if name == "write_section":
+                self.pending.discard((name,result["written"]))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             error = str(exc)
             result = dict(error=error)
@@ -161,7 +160,7 @@ class Draft:
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
 
-async def step(store, client, messages, info, state, ref):
+async def step(store, client, messages, info, state, ref, finish_only=False):
     start = time.monotonic()
     elapsed = lambda: round((time.monotonic()-start)*1000)
     usage, calls, text = {}, [], ""
@@ -170,7 +169,7 @@ async def step(store, client, messages, info, state, ref):
     try:
         if store.track_spend:
             spend.check()
-        async for part in client.astream(messages, tools=TOOLS):
+        async for part in client.astream(messages, tools=[] if finish_only else TOOLS):
             meta = part.response_metadata
             usage.update(meta.get("raw_usage") or {})
             finish = meta.get("finish_reason") or finish
@@ -196,7 +195,7 @@ async def step(store, client, messages, info, state, ref):
         output = journal.pack(dict(content=text, tool_calls=calls)) if calls else text
         store.finish(int(ref[1:].split(".")[0]), ref, model, messages, output, usage, elapsed(),
                      error, caller="editor", ttft_ms=first, finish_reason=finish, meta=info,
-                     state_read=state, tools=TOOLS)
+                     state_read=state, tools=[] if finish_only else TOOLS)
     if error:
         raise RuntimeError(error)
     return text.strip(), calls, model
@@ -209,8 +208,22 @@ def setup(store):
         version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(book, operation))""")
 
 
+def restore(store, draft, operation, base):
+    """Replay only tool outputs already accepted at the same report revision."""
+    rows = store.db.execute("""SELECT t.name,t.input,m.state_read FROM model_calls m
+        JOIN tool_calls t ON t.parent_id=m.span_id AND t.book=m.book
+        WHERE m.book=? AND m.parent_id=? AND m.caller='editor' AND t.outcome='ok'
+        ORDER BY m.rowid,t.rowid""", (store.book,operation)).fetchall()
+    if not rows or json.loads(rows[0][2]).get("version") != base:
+        return False
+    for name,args,_ in rows:
+        if name in ("write_section","delete_section","set_title","read_section"):
+            draft.apply(name,json.loads(args))
+    return True
+
+
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
-               steps=12, seconds=600, threshold=6000):
+               steps=12, seconds=600, threshold=6000, preview=2000, resume=None):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -239,24 +252,52 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         previous = versions.get()
         base = previous.number if previous else 0
         report = previous.report if previous else Report(title, ())
-        messages, visible, sources = inputs(store, report, triggers, threshold)
+        messages, visible, sources = inputs(store, report, triggers, threshold, preview)
         draft = Draft(versions, report, visible)
+        if resume:
+            old_inputs = db.execute("SELECT triggers FROM editor_runs WHERE book=? AND operation=?",
+                                    (book,resume)).fetchone()
+            if old_inputs and old_inputs[0] == journal.pack(triggers) and restore(store,draft,resume,base):
+                snapshot = Report(draft.title,tuple(draft.sections))
+                messages.append(dict(role="user",content=prompt("resume")+"\n"+snapshot.render()))
+        corrected = False
+        retries = 0
         for count in range(1, steps+1):
+            finish_only = count == steps and not draft.pending and draft.snapshot() != report
+            if finish_only:
+                messages.append(dict(role="system",content=prompt("final")))
             info = journal.metadata(trace, messages, temperature=client.temperature,
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
                          history_messages=len(triggers), chat_span=origin)
             remaining = seconds - (time.monotonic() - start)
-            text, calls, model = await asyncio.wait_for(
-                step(store, client, messages, info, state, triggers[0]), timeout=remaining)
+            try:
+                text, calls, model = await asyncio.wait_for(
+                    step(store, client, messages, info, state, triggers[0], finish_only), timeout=remaining)
+                retries = 0
+            except RuntimeError as exc:
+                if (str(exc) not in {"APITimeoutError","APIConnectionError","ReadTimeout",
+                                     "OpenAIConnectionError","TimeoutError","ConnectError"}
+                        or retries >= 1 or count == steps or time.monotonic()-start+2 >= seconds):
+                    raise
+                retries += 1
+                await asyncio.sleep(2)
+                continue
             if time.monotonic()-start >= seconds:
                 raise TimeoutError
             if not calls:
                 snapshot = draft.snapshot()
                 summary = " ".join(text.split())
                 unchanged = summary.casefold().startswith("без изменений")
+                if corrected and "отказываюсь от отклонённых правок" in summary.casefold():
+                    draft.pending.clear()
                 if draft.pending or unchanged != (snapshot == report):
+                    if not corrected and count < steps:
+                        corrected = True
+                        messages.extend([dict(role="assistant",content=text),
+                                         dict(role="user",content=prompt("retry")+"\n"+journal.pack(list(draft.pending)))])
+                        continue
                     outcome = "rejected"
                     raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
                 if unchanged:
@@ -279,10 +320,18 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         raise RuntimeError("budget")
     except (asyncio.TimeoutError, TimeoutError):
         outcome = "timeout"
+        summary = f"Шаг {count}. Время обновления истекло."
         raise
     except RuntimeError as exc:
         outcome = journal.outcome(str(exc))
-        summary = str(exc)
+        summary = (f"Шаг {count}. Редактор не успел завершить правки." if str(exc)=="budget"
+                   else f"Шаг {count}. Ошибка обращения к модели ({type(exc).__name__}).")
+        raise
+    except ValueError as exc:
+        summary = f"Шаг {count}. {exc}"
+        raise
+    except (Exception, asyncio.CancelledError) as exc:
+        summary = f"Шаг {count}. Обновление прервано ({type(exc).__name__})."
         raise
     finally:
         with db:
