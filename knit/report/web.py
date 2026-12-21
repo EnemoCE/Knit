@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 from . import report_queue as queue, spend
+from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
 from .store import Store
@@ -53,8 +54,8 @@ def changes(versions, number):
             if not side:
                 return []
             plain = re.sub(r'</?src\b[^>]*>', '', side[1].body).replace("**", "")
-            return [side[1].title, *plain.splitlines()]
-        rows.append(f"<h3>{escape((after or before)[1].title)}</h3>")
+            return [reader_text(side[1].title,versions.source), *reader_text(plain,versions.source).splitlines()]
+        rows.append(f"<h3>{escape(reader_text((after or before)[1].title, versions.source))}</h3>")
         for line in difflib.ndiff(lines(before), lines(after)):
             if line[:2] in ("- ", "+ "):
                 tag = "del" if line.startswith("-") else "ins"
@@ -71,7 +72,9 @@ def excerpt(versions, anchor):
     if anchor.startswith("s"):
         ref = anchor.split(":")[0]
     url, step = message_link(versions,ref)
-    return dict(text=text, exchange=exchange, status=exchange.status, url=url, step=step)
+    return dict(text=reader_text(text, versions.source),
+                exchange=[(address,role,reader_text(body, versions.source)) for address,role,body in exchange],
+                status=exchange.status, url=url, step=step)
 
 
 def message_link(versions,ref):
@@ -164,7 +167,7 @@ def install(app):
         target = f"/report/{quote(book,safe='')}"
         num = item.number
         links = (f'<div class="downloads"><a href="?version={num}&format=md">Markdown</a>'
-                 f'<a href="?version={num}&format=tags">С тегами</a>'
+                 '<button type="button" id="copy-md">Скопировать как Markdown</button>'
                  f'<a href="{target}/{num}" target="_blank" rel="noopener">Открыть отдельно ↗</a>'
                  f'<a href="{target}">Последняя версия</a></div>')
         extra = Path(__file__).with_name("report_view.html").read_text(encoding="utf-8")

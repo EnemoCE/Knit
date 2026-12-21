@@ -186,7 +186,9 @@
     return true;
   }
   window.addEventListener("message",e=>{
-    if(e.origin===location.origin && e.source===frame.contentWindow && e.data?.step)highlight(e.data.step);
+    if(e.origin===location.origin && e.source===frame.contentWindow && e.data?.step) {
+      if(!highlight(e.data.step)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+    }
   });
   function renderHeader() {
     const logo=document.querySelector("#welcome-screen img.logo");

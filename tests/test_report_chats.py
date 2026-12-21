@@ -192,7 +192,7 @@ class TokenLabels(unittest.TestCase):
         with patch("knit.report.token_count._mimo") as loader:
             loader.return_value.encode.return_value = SimpleNamespace(ids=[1, 2, 3])
             title,text = tool_content("open_paper",{},{"ref":"d1","text":"статья","full":True},"mimo-v2.6-pro")
-            self.assertEqual(text,"d1 · Полный текст · 3 токена")
+            self.assertEqual(text,"Полный текст · 3 токена")
             title,text = tool_content("search_papers",{},[dict(title="A",url="https://example.org",
                                 abstract="первые слова",abstract_chars=120)],"mimo-v2.6-pro")
             self.assertIn("≈ 30 токенов",text)

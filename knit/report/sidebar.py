@@ -60,8 +60,7 @@ def setup_sidebar():
 
 
 def label(ref, files=()):
-    labels = [f"`{ref}`"] if os.getenv("KNIT_DEBUG") == "1" else []
-    labels.extend(f"`{addr}` {name}" for addr, name, _ in files)
+    labels = [name for _, name, _ in files]
     return "\n\n" + " · ".join(labels) if labels else ""
 
 
@@ -94,7 +93,7 @@ def tool_content(name, args, result, model=None):
         text = ""
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
-        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
+        text = "Полный текст" if result.get("full") else "Аннотация"
         count = token_label(result.get("text") or "", model, result.get("text_chars"))
         if count:
             text += " · " + count

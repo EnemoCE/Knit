@@ -74,3 +74,25 @@ class ReportPage(unittest.TestCase):
         self.client.post("/knit/dismiss?thread=first",headers={"origin":"http://localhost","x-knit":"1"})
         self.assertFalse(self.client.get("/knit/status?thread=first").json()["suggest"])
         self.assertTrue(self.client.get("/knit/status?thread=second").json()["suggest"])
+
+    def test_paper_numbering_panel_diff_and_copy(self):
+        import re
+        with closing(Store()) as store:
+            store.save_paper("s1.1",dict(id="MED:42",title="Анализ сна",authors="Smith J.",
+                year=2025,journal="Sleep",doi="10.1234/42",url="https://europepmc.org/article/MED/42",
+                body="Точная цитата. Другой фрагмент.",full=True))
+            Versions(store).save(Report("Отчёт", (Section("Тема", 'Материал d1. '
+                '<src ref="d1" q="Точная цитата">Факт</src> <src ref="d1 s1.2">Общее</src>',"sec-1"),)),
+                "legacy","Обновлено по s1.2 и d1",["s1.2"])
+        for suffix in ["", "?panel=1"]:
+            page=self.client.get("/report/local/3"+suffix).text
+            self.assertEqual(page.count('href="#paper-1"'),2)
+            self.assertEqual(page.count('id="paper-1"'),1)
+            self.assertIn('href="https://doi.org/10.1234/42"',page)
+            self.assertIn('data-quote="quote-1"',page)
+            self.assertIn('Скопировать как Markdown',page)
+            visible=re.sub(r"<[^>]*>","",page)
+            self.assertNotRegex(visible,r"\b(d1|s1\.2)\b")
+        md=self.client.get("/report/local/3?format=md").text
+        self.assertIn("## Литература",md)
+        self.assertNotRegex(md,r"\b(d1|s1\.2)\b|<src")
