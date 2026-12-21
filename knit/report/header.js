@@ -19,5 +19,9 @@ style.textContent = `
   #thread-history > .alert[role="status"].bg-blue-50 { display: none }
 `;
 document.head.append(style);
-new MutationObserver(renderHeader).observe(document.body, { childList: true, subtree: true });
+// Recheck toolbar IDs and empty-state markup when upgrading Chainlit 2.12.
+// Skip text chunks streamed into existing message nodes.
+new MutationObserver(records => {
+  if (records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1))) renderHeader();
+}).observe(document.body, { childList: true, subtree: true });
 renderHeader();

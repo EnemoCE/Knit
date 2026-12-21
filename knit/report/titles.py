@@ -19,7 +19,14 @@ async def generate_title(store, session, thread_id, client=None):
     history = store.history(session)
     pairs = [(q, a) for q, a in zip(history, history[1:])
              if q[1] == "user" and a[1] == "assistant" and local_question(q[2]) is None]
-    if len(pairs) != 2:
+    if len(pairs) < 2:
+        return False
+    pairs = pairs[:2]
+    attempts, success = store.db.execute("""
+        SELECT count(*),sum(error IS NULL) FROM model_calls
+        WHERE caller='title' AND book=? AND user_ref GLOB ?
+    """, (store.book, f"s{session}.*")).fetchone()
+    if success or attempts >= 3:
         return False
     model = os.getenv("KNIT_TITLE_MODEL", "deepseek-v4-flash")
     messages = [{"role": "system", "content":
@@ -54,8 +61,9 @@ async def generate_title(store, session, thread_id, client=None):
             if part.response_metadata.get("finish_reason") == "length":
                 error = "length"
         title = title.strip(' .\t\n"«»“”')
-        if not 3 <= len(title.split()) <= 6 or "\n" in title:
+        if len(title.split()) < 2 or "\n" in title:
             error = error or "invalid_title"
+        title = " ".join(title.split()[:8])
     except Exception as exc:
         error = type(exc).__name__
     elapsed = round((time.monotonic() - started) * 1000)

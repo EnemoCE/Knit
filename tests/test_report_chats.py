@@ -20,12 +20,14 @@ class Chats(unittest.TestCase):
             with closing(Store(path, "a")) as store:
                 store.new_session("first")
                 store.new_session("second")
+                store.ask(1, "Первый")
+                store.ask(2, "Второй")
                 self.assertTrue(store.rename("first", "Автоматическое", manual=False))
                 self.assertTrue(store.rename("first", "Выбранное"))
                 self.assertFalse(store.rename("first", "Поздний ответ", manual=False))
             with closing(Store(path, "a")) as store:
                 self.assertEqual([row[:3] for row in store.threads()],
-                                 [("second", 2, "Новый чат"), ("first", 1, "Выбранное")])
+                                 [("second", 2, "Второй"), ("first", 1, "Выбранное")])
             with closing(Store(path, "b")) as store:
                 self.assertEqual(store.threads(), [])
                 self.assertFalse(store.rename("first", "Подмена"))
@@ -42,11 +44,14 @@ class Chats(unittest.TestCase):
         newest = s.finish(n, q, "m", [], "Третий", {}, 5, replace_ref=new)
         self.assertEqual(newest, "s1.4")
         self.assertEqual([m["content"] for m in request(s, n)[1:]], ["Вопрос", "Третий"])
-        active = [(q, "user", "Вопрос"), (newest, "assistant (ответ заменён, прежний s1.3)", "Третий")]
+        active = [(q, "user", "Вопрос"), (newest, "assistant", "Третий")]
         self.assertEqual(s.source(q)[1], active)
+        self.assertEqual(s.source(q)[1].replaces, new)
+        self.assertEqual(s.source(old)[1].replaced_by, newest)
+        self.assertEqual(s.source(old)[1].status, "replaced")
         self.assertEqual(s.source(newest)[1], active)
         self.assertEqual(Versions(s).open_source(old),
-                         ("Первый", [(q, "user", "Вопрос"), (old, "assistant (заменён на s1.3)", "Первый")]))
+                         ("Первый", [(q, "user", "Вопрос"), (old, "assistant", "Первый")]))
         with self.assertRaisesRegex(ValueError, "последний ответ"):
             s.finish(n, q, "m", [], "Поздний", {}, 5, replace_ref=old)
         s.ask(n, "Ещё вопрос")
@@ -59,6 +64,7 @@ class Chats(unittest.TestCase):
         s.ask(n, "Что  известно\nо дофамине? " + "детали " * 20)
         with s.db:
             s.db.execute("DELETE FROM chat_threads")
+        s.migrate_threads()
         old, = s.threads()
         self.assertEqual(old, s.threads()[0])
         self.assertTrue(old[2].startswith("Что известно о дофамине?"))
@@ -112,3 +118,63 @@ class Titles(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(s.threads()[0][2], "Сравнение")
             self.assertEqual(s.db.execute("SELECT error FROM model_calls").fetchone()[0],
                              "TimeoutError")
+
+    async def test_short_title_retries_on_later_turn(self):
+        from types import SimpleNamespace
+        from knit.report.titles import generate_title
+        class Model:
+            async def astream(self, messages):
+                yield SimpleNamespace(text=self.title, response_metadata={})
+        model = Model()
+        with closing(Store(":memory:")) as s:
+            n = s.new_session("abc")
+            for i in range(2):
+                s.finish(n, s.ask(n, str(i)), "m", [], "a", {}, 5)
+            model.title = "Один"
+            self.assertFalse(await generate_title(s, n, "abc", model))
+            s.finish(n, s.ask(n, "третий"), "m", [], "a", {}, 5)
+            model.title = "Два слова"
+            self.assertTrue(await generate_title(s, n, "abc", model))
+            self.assertFalse(await generate_title(s, n, "abc", model))
+            self.assertEqual(s.threads()[0][2], "Два слова")
+
+
+class Sidebar(unittest.IsolatedAsyncioTestCase):
+    async def test_history_and_active_search_steps(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        from knit.report.sidebar import History, USER
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+                "os.environ", {"KNIT_DB": str(Path(folder)/"db.sqlite")}), patch("knit.report.spend.refresh"):
+            history = History()
+            await history.update_thread("rejected", name="q", user_id=USER)
+            with closing(Store()) as s:
+                self.assertEqual(s.sessions(), [])
+                n = s.new_session("first")
+                ref = s.ask(n, "a")
+                s.new_session("second")
+                s.ask(2, "b")
+                s.new_session("invisible")
+                reply = s.finish(n, ref, "m", [], "reply", {}, 5)
+                trace = s.db.execute("SELECT trace_id FROM model_calls").fetchone()[0]
+                with s.db:
+                    s.db.execute("""INSERT INTO tool_calls(book,name,trace_id,span_id,input,output)
+                                    VALUES(?, 'search_papers',?,'step','{"query":"D2"}','[]')""",
+                                 (s.book, trace))
+                self.assertEqual(len(s.threads()), 2)
+            paging = SimpleNamespace(first=1, cursor=None)
+            filters = SimpleNamespace(search=None)
+            page = await history.list_threads(paging, filters)
+            self.assertEqual(page.data[0]["id"], "first")
+            paging.cursor = "first"
+            self.assertEqual((await history.list_threads(paging, filters)).data[0]["id"], "second")
+            steps = (await history.get_thread("first"))["steps"]
+            self.assertEqual([x["type"] for x in steps], ["user_message", "tool", "assistant_message"])
+            self.assertIn("D2", steps[1]["name"])
+            with closing(Store()) as s:
+                s.finish(1, ref, "m", [], "new", {}, 5, replace_ref=reply)
+            self.assertEqual(len((await history.get_thread("first"))["steps"]), 2)
+            with self.assertRaises(HTTPException) as e:
+                await history.delete_thread("first")
+            self.assertEqual(e.exception.status_code, 405)

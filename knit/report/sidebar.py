@@ -15,7 +15,7 @@ from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
 from . import brand
-from .store import Store, preview
+from .store import Store
 
 USER = "local"
 
@@ -74,6 +74,21 @@ def thread(row):
                 metadata={"number": number})
 
 
+def tool_content(name, args, result):
+    if name == "search_papers":
+        title = "Поиск: " + args.get("query", "")
+        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p.get('abstract_chars', len(p.get('abstract','')))} зн." for p in result)
+                if isinstance(result, list) else "")
+    elif not result.get("ref"):
+        title = "Не удалось открыть статью " + args.get("id", "")
+        text = ""
+    else:
+        title = "Открыта статья: " + result.get("title", args.get("id", ""))
+        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
+        text += f" · {result.get('text_chars',len(result.get('text','')))} зн."
+    return title, (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
+
+
 class History(BaseDataLayer):
     async def get_user(self, identifier):
         if identifier == USER:
@@ -105,26 +120,47 @@ class History(BaseDataLayer):
             if not row:
                 return None
             result = thread(row)
+            dates = dict(store.db.execute(
+                "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
             for ref, role, text in store.history(row[1]):
+                if role == "assistant":
+                    tools = store.db.execute("""
+                        SELECT t.span_id,t.name,t.input,t.output,t.created
+                        FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
+                        WHERE m.book=? AND m.reply_ref=? ORDER BY t.started_ms,t.rowid
+                    """, (store.book, ref))
+                    for span, name, args, output, created in tools:
+                        title, body = tool_content(name, json.loads(args), json.loads(output))
+                        result["steps"].append(dict(
+                            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{span}")),
+                            threadId=thread_id, type="tool", name=title, output=body,
+                            createdAt=created.replace(" ", "T")+"Z", metadata={}))
                 result["steps"].append(dict(
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),
                     threadId=thread_id, type=f"{role}_message",
-                    name="Вы" if role == "user" else "Knit", createdAt=result["createdAt"],
+                    name="Вы" if role == "user" else "Knit", createdAt=dates[ref].replace(" ", "T")+"Z",
                     output=text + label(ref, store.materials(ref)), metadata={}))
             return result
 
     async def update_thread(self, thread_id, name=None, user_id=None, metadata=None, tags=None):
-        with closing(Store()) as store:
-            # Chainlit calls this with the first question and user_id before
-            # first_interaction. Only an explicit rename has a name but no user_id.
-            if user_id == USER:
-                if not session_for(store, thread_id):
-                    store.new_session(thread_id)
-                    store.rename(thread_id, preview(name or ""), manual=False)
-            elif name is not None:
-                if not name.strip():
-                    raise HTTPException(400, "Нужно название чата")
+        # First interaction may be rejected by the app. Only store.ask creates visible history.
+        if user_id is None and name is not None:
+            if not name.strip():
+                raise HTTPException(400, "Нужно название чата")
+            with closing(Store()) as store:
                 store.rename(thread_id, name)
+
+    async def upsert_feedback(self, feedback):
+        key = feedback.id or str(uuid.uuid4())
+        with closing(Store()) as store, store.db:
+            store.db.execute("INSERT OR REPLACE INTO chat_feedback VALUES(?,?,?,?,?)",
+                             (key, store.book, feedback.forId, feedback.value, feedback.comment))
+        return key
+
+    async def delete_feedback(self, feedback_id):
+        with closing(Store()) as store, store.db:
+            store.db.execute("DELETE FROM chat_feedback WHERE id=? AND book=?", (feedback_id, store.book))
+        return True
 
     async def delete_thread(self, thread_id):
         raise HTTPException(405, "Сообщения сохраняются для ссылок отчёта")
@@ -132,11 +168,11 @@ class History(BaseDataLayer):
     async def get_favorite_steps(self, user_id):
         return []
 
-    # Store writes messages and materials itself. Chainlit's UI steps, feedback
+    # Store writes messages and materials itself. Chainlit's UI steps
     # and transient attachment previews must never create a second journal.
     async def _ignore(self, *args, **kwargs):
         pass
 
     create_step = update_step = delete_step = _ignore
     create_element = get_element = delete_element = _ignore
-    close = build_debug_url = delete_feedback = upsert_feedback = _ignore
+    close = build_debug_url = _ignore

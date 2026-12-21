@@ -20,7 +20,7 @@ from knit.report import spend
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
-from knit.report.sidebar import History, USER, label, session_for, setup_sidebar
+from knit.report.sidebar import History, USER, label, session_for, setup_sidebar, tool_content
 from knit.report.titles import generate_title
 
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
@@ -62,9 +62,9 @@ def attachments(elements):
     return files
 
 
-async def offer_regeneration(address, message_id):
+async def offer_regeneration(address, message_id, steps):
     action = cl.Action(name="regenerate", label="Сгенерировать заново",
-                       icon="refresh-cw", payload={"ref": address})
+                       icon="refresh-cw", payload={"ref": address, "steps": steps})
     await action.send(for_id=message_id)
     cl.user_session.set("regenerate", action)
 
@@ -82,7 +82,10 @@ async def resume(thread):
         await spend.show_settings(store, number)
         last = store.history(number)[-2:]
         if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
-            await offer_regeneration(last[-1][0], thread["steps"][-1]["id"])
+            steps = thread["steps"]
+            i = max(i for i, step in enumerate(steps) if step["type"] == "user_message")
+            await offer_regeneration(last[-1][0], steps[-1]["id"],
+                                     [step["id"] for step in steps[i+1:] if step["type"] == "tool"])
 
 
 @cl.action_callback("regenerate")
@@ -104,6 +107,14 @@ async def regenerate(action):
 
 
 async def respond(store, session, ref, client, previous=None):
+    steps = []
+
+    async def show_tool(name, args, result):
+        title, text = tool_content(name, args, result)
+        async with cl.Step(name=title, type="tool") as step:
+            step.output = text
+            steps.append(step.id)
+
     reply = cl.Message(content="")
     try:
         address, error = await answer(store, session, ref, client, reply.stream_token,
@@ -121,11 +132,13 @@ async def respond(store, session, ref, client, previous=None):
         await reply.send()
         return
     if previous:
+        for step_id in previous.payload.get("steps", []):
+            await cl.Step(id=step_id, name="tool", type="tool").remove()
         await previous.remove()
         await cl.Message(content="", id=previous.forId).remove()
     reply.content += label(address)
     await reply.send()
-    await offer_regeneration(address, reply.id)
+    await offer_regeneration(address, reply.id, steps)
     thread_id = cl.context.session.thread_id
     if not previous:
         # Never block the next message while waiting for the title provider.
@@ -148,22 +161,6 @@ async def update_title(session, thread_id):
             # The native sidebar refetches its first page on first_interaction.
             await cl.context.emitter.emit("first_interaction",
                                           {"thread_id": thread_id, "interaction": "title-ready"})
-
-
-async def show_tool(name, args, result):
-    if name == "search_papers":
-        title = "Поиск: " + args.get("query", "")
-        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p['abstract_chars']} зн." for p in result)
-                if isinstance(result, list) else "")
-    elif not result.get("ref"):
-        title = "Не удалось открыть статью " + args.get("id", "")
-        text = ""
-    else:
-        title = "Открыта статья: " + result.get("title", args.get("id", ""))
-        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
-        text += f" · {result['text_chars']} зн."
-    async with cl.Step(name=title, type="tool") as step:
-        step.output = (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
 
 @cl.on_message
@@ -189,7 +186,10 @@ async def on_message(message):
         return
     with closing(Store()) as store:
         thread_id = cl.context.session.thread_id
-        session = session_for(store, thread_id) or store.new_session(thread_id)
+        session = session_for(store, thread_id)
+        fresh = session is None
+        if fresh:
+            session = store.new_session(thread_id)
         previous = cl.user_session.get("regenerate")
         if previous:
             await previous.remove()
@@ -197,6 +197,9 @@ async def on_message(message):
         # Two tabs may resume the same session. Keep each exchange adjacent.
         async with locks.setdefault((store.book, session), asyncio.Lock()):
             ref = store.ask(session, message.content, files)
+            if fresh:
+                await cl.context.emitter.emit("first_interaction",
+                                              {"thread_id": thread_id, "interaction": "saved"})
             message.content += label(ref, store.materials(ref))
             await message.update()
             if question is not None:

@@ -19,6 +19,13 @@ def preview(question):
     return text[:47].rstrip() + "…" if len(text) > 48 else text or "Новый чат"
 
 
+class Exchange(list):
+    """Keep (ref, role, text) triples stable for existing report readers."""
+    replaced_by = None
+    replaces = None
+    status = "active"
+
+
 class Store:
     def __init__(self, path=None, book=None):
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
@@ -36,6 +43,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS chat_threads(
                 book TEXT, session INTEGER, id TEXT NOT NULL, title TEXT,
                 manual INTEGER DEFAULT 0, PRIMARY KEY(book,session), UNIQUE(book,id));
+            CREATE TABLE IF NOT EXISTS chat_feedback(
+                id TEXT PRIMARY KEY, book TEXT, step_id TEXT, value INTEGER, comment TEXT);
             CREATE TABLE IF NOT EXISTS chat_replacements(
                 book TEXT, old_ref TEXT, new_ref TEXT, user_ref TEXT,
                 PRIMARY KEY(book,old_ref), UNIQUE(book,new_ref));
@@ -67,6 +76,9 @@ class Store:
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
         journal.migrate(self.db)
+        if self.db.execute("""SELECT 1 FROM chat_sessions s LEFT JOIN chat_threads t USING(book,session)
+                              WHERE s.book=? AND t.id IS NULL LIMIT 1""", (self.book,)).fetchone():
+            self.migrate_threads()
         self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
                         (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
@@ -78,7 +90,7 @@ class Store:
             "SELECT session FROM chat_sessions WHERE book=? ORDER BY session DESC",
             (self.book,))]
 
-    def threads(self):
+    def migrate_threads(self):
         # Also expose chats created before Chainlit thread IDs were recorded.
         with self.db:
             self.db.execute("""
@@ -87,11 +99,14 @@ class Store:
                 WHERE book=? AND NOT EXISTS (SELECT 1 FROM chat_threads t
                     WHERE t.book=s.book AND t.session=s.session)
             """, (self.book,))
+
+    def threads(self):
         rows = self.db.execute("""
-            SELECT t.id, t.session, t.title, s.created, substr(m.text,1,100)
+            SELECT t.id, t.session, t.title, max(m.created), substr(first.text,1,100)
             FROM chat_sessions s JOIN chat_threads t USING(book,session)
-            LEFT JOIN chat_messages m ON m.book=s.book AND m.session=s.session AND m.num=1
-            WHERE s.book=? ORDER BY s.session DESC
+            JOIN chat_messages m USING(book,session)
+            JOIN chat_messages first ON first.book=s.book AND first.session=s.session AND first.num=1
+            WHERE s.book=? GROUP BY t.id ORDER BY max(m.rowid) DESC
         """, (self.book,))
         return [(uid, n, title or preview(question or ""), created)
                 for uid, n, title, created, question in rows]
@@ -205,17 +220,16 @@ class Store:
                 AND role='user' AND num<? ORDER BY num DESC LIMIT 1
             """, (self.book, session, num)).fetchall()
             exchange.append((ref, role, text))
+        exchange = Exchange(exchange)
         if exchange[-1][1] == "assistant":
-            address, kind, value = exchange[-1]
-            for old, new in self.db.execute("""
-                SELECT old_ref,new_ref FROM chat_replacements
-                WHERE book=? AND (old_ref=? OR new_ref=?)
-            """, (self.book, address, address)):
-                if old == address:
-                    kind += f" (заменён на {new})"
-                else:
-                    kind += f" (ответ заменён, прежний {old})"
-            exchange[-1] = (address, kind, value)
+            address = exchange[-1][0]
+            prev = self.db.execute("SELECT old_ref FROM chat_replacements WHERE book=? AND new_ref=?",
+                                   (self.book, address)).fetchone()
+            exchange.replaces = prev[0] if prev else None
+            while row := self.db.execute("SELECT new_ref FROM chat_replacements WHERE book=? AND old_ref=?",
+                                         (self.book, address)).fetchone():
+                address = exchange.replaced_by = row[0]
+                exchange.status = "replaced"
         return text if body is None else body, exchange
 
     def paper(self, key):
