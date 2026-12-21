@@ -170,11 +170,31 @@ class Sidebar(unittest.IsolatedAsyncioTestCase):
             paging.cursor = "first"
             self.assertEqual((await history.list_threads(paging, filters)).data[0]["id"], "second")
             steps = (await history.get_thread("first"))["steps"]
-            self.assertEqual([x["type"] for x in steps], ["user_message", "tool", "assistant_message"])
-            self.assertIn("D2", steps[1]["name"])
+            self.assertEqual([x["type"] for x in steps], ["user_message", "tool", "tool", "assistant_message"])
+            self.assertEqual(steps[1]["name"], "Исследование")
+            self.assertFalse(steps[1]["defaultOpen"])
+            self.assertEqual(steps[2]["parentId"], steps[1]["id"])
+            self.assertFalse(steps[2]["defaultOpen"])
+            self.assertIn("D2", steps[2]["name"])
             with closing(Store()) as s:
                 s.finish(1, ref, "m", [], "new", {}, 5, replace_ref=reply)
             self.assertEqual(len((await history.get_thread("first"))["steps"]), 2)
             with self.assertRaises(HTTPException) as e:
                 await history.delete_thread("first")
             self.assertEqual(e.exception.status_code, 405)
+
+
+class TokenLabels(unittest.TestCase):
+    def test_exact_and_estimated_tokens(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from knit.report.sidebar import tool_content
+        with patch("knit.report.token_count._mimo") as loader:
+            loader.return_value.encode.return_value = SimpleNamespace(ids=[1, 2, 3])
+            title,text = tool_content("open_paper",{},{"ref":"d1","text":"статья","full":True},"mimo-v2.6-pro")
+            self.assertEqual(text,"d1 · Полный текст · 3 токена")
+            title,text = tool_content("search_papers",{},[dict(title="A",url="https://example.org",
+                                abstract="первые слова",abstract_chars=120)],"mimo-v2.6-pro")
+            self.assertIn("≈ 30 токенов",text)
+            self.assertNotIn("зн.", text)
+            self.assertIn("≈",tool_content("open_paper",{},dict(ref="d2", text="text"),"other")[1])
