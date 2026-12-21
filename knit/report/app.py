@@ -79,15 +79,16 @@ async def offer_regeneration(address, message_id, steps):
     cl.user_session.set("regenerate", action)
 
 
-_backfill = None
+_backfills = {}
 
 
 def refresh_citations():
-    global _backfill
-    if accounts.enabled():
+    if os.getenv("KNIT_ALLOW_REMOTE") != "1":
         return
-    if os.getenv("KNIT_ALLOW_REMOTE") == "1" and (_backfill is None or _backfill.cancelled()):
-        _backfill = asyncio.create_task(bibliography.refresh())
+    book = accounts.owner().book if accounts.enabled() else None
+    task = _backfills.get(book)
+    if task is None or task.cancelled():
+        _backfills[book] = asyncio.create_task(bibliography.refresh())
 
 
 @cl.on_chat_start

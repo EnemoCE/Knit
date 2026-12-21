@@ -80,10 +80,11 @@ def session_for(store, thread_id):
     return row[0] if row else None
 
 
-def thread(row):
+def thread(row, author=None):
     uid, number, name, created = row
+    author = author or identifier_for_request()
     return dict(id=uid, createdAt=created.replace(" ", "T") + "Z", name=name,
-                userId=identifier_for_request(), userIdentifier=identifier_for_request(), steps=[], elements=[], tags=[],
+                userId=author, userIdentifier=author, steps=[], elements=[], tags=[],
                 metadata={"number": number})
 
 
@@ -137,9 +138,10 @@ class History(BaseDataLayer):
             start = next((i + 1 for i, r in enumerate(rows) if r[0] == pagination.cursor), 0)
             rows = rows[start:]
         page = rows[:pagination.first]
+        author = identifier_for_request()
         return PaginatedResponse(PageInfo(len(rows) > len(page), page[0][0] if page else None,
                                           page[-1][0] if page else None),
-                                 [thread(row) for row in page])
+                                 [thread(row, author) for row in page])
 
     async def get_thread(self, thread_id):
         with closing(Store()) as store:
