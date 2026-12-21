@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Append-only chat journal. Addresses are local to a book."""
 import os
+import re
 import time
+from pathlib import Path
 from uuid import uuid4
 
 from . import journal, spend
-import os
-import re
-from pathlib import Path
 
 from knit.memory import Memory
 
@@ -16,7 +15,9 @@ class Store:
     def __init__(self, path=None, book=None):
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.track_spend = str(path) != ":memory:" and (Path("runs").resolve() in path.resolve().parents or os.getenv("KNIT_DB") == str(path))
+        self.track_spend = str(path) != ":memory:" and (
+            Path("runs").resolve() in path.resolve().parents or
+            path.resolve() == Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve())
         self.book = book or os.getenv("KNIT_BOOK", "default")
         self.memory = Memory(path, self.book)
         self.db = self.memory.db
@@ -156,6 +157,9 @@ class Store:
 
     def save_paper(self, user_ref, paper):
         key = paper["id"]
+        # Another task may have saved the same article while this one awaited HTTP.
+        if existing := self.paper(key):
+            return existing
         name = "paper-" + key
         body = "\n".join(str(paper[k]) for k in ("title", "authors", "year", "journal",
                                                   "url", "abstract", "body") if paper.get(k))

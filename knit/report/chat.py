@@ -76,6 +76,8 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
     messages = request(store, session)
     model = client.model_name
     remaining = int(os.getenv("KNIT_MAX_TOOLS", "12")) if max_tools is None else max_tools
+    if remaining < 0:
+        raise ValueError("KNIT_MAX_TOOLS должен быть неотрицательным")
     read = dict(history_messages=max(0, len(messages)-2),
                 sources=[row[0] for ref, role, text in store.history(session)
                          if role == "user" and local_question(text) is None
@@ -102,11 +104,12 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         info = journal.metadata(trace_id, messages, temperature=getattr(client, "temperature", None),
                                 max_tokens=(getattr(client, "extra_body", None) or {}).get("max_tokens"),
                                 started_ms=round(time.time()*1000))
-        if store.track_spend:
-            spend.check()
-        if guard:
+        if store.track_spend or guard:
             try:
-                guard(messages, params)
+                if store.track_spend:
+                    spend.check()
+                if guard:
+                    guard(messages, params)
             except RuntimeError:
                 store.finish(session, user_ref, model, messages, "", {"cost": 0}, 0, "budget",
                              meta=info, state_read=read, tools=params.get("tools"))

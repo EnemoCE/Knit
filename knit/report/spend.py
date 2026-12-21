@@ -15,14 +15,13 @@ from pathlib import Path
 def summarize(paths):
     stages = {}
     latest, balance, unknown = 0, None, 0
-    for path in sorted(set(paths)):
+    for path in sorted({p.resolve() for p in paths}):
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
             cols = {r[1] for r in db.execute("PRAGMA table_info(model_calls)")}
             if "cost_rub" not in cols:
                 continue
-            stage = "coalesce(stage,'dev')" if "stage" in cols else "'dev'"
-            if "calibration" in path.parts and "stage" not in cols:
-                stage = "'t9-calibration'"
+            fallback = "'t9-calibration'" if "calibration" in path.parts else "'dev'"
+            stage = f"coalesce(stage,{fallback})" if "stage" in cols else fallback
             if "balance_rub" in cols:
                 row = db.execute("SELECT started_ms+elapsed_ms,balance_rub FROM model_calls "
                                  "WHERE balance_rub IS NOT NULL ORDER BY 1 DESC LIMIT 1").fetchone()
@@ -61,13 +60,56 @@ def refresh(root=None):
     return data
 
 
+class BudgetReached(RuntimeError):
+    pass
+
+
+_warned = set()
+
+
 def check():
-    limit = Decimal(os.getenv("KNIT_BUDGET_RUB", "10000"))
+    try:
+        limit = Decimal(os.getenv("KNIT_BUDGET_RUB", "10000"))
+    except ArithmeticError:
+        raise BudgetReached("Проверьте KNIT_BUDGET_RUB, нужна сумма в рублях.") from None
     total = Decimal(str(refresh()["total_rub"]))
     if not limit.is_finite() or total >= limit:
-        raise RuntimeError(f"Потрачено {total} ₽. Лимит {limit} ₽. Для продолжения повысьте KNIT_BUDGET_RUB.")
-    if total >= limit / 2:
-        print(f"Бюджет Knit использован на {total/limit:.0%} ({total} из {limit} ₽)", file=sys.stderr)
+        raise BudgetReached(f"Потрачено {total} ₽. Лимит {limit} ₽. Для продолжения повысьте KNIT_BUDGET_RUB.")
+    for threshold in (80, 50):
+        if 100 * total >= threshold * limit:
+            if (limit, threshold) not in _warned:
+                print(f"Бюджет Knit использован на {total/limit:.0%} ({total} из {limit} ₽)", file=sys.stderr)
+                _warned.add((limit, threshold))
+            break
+
+
+def chat_costs(store, session):
+    groups = dict(store.db.execute("""
+        SELECT caller,coalesce(sum(cost_rub),0) FROM model_calls
+        WHERE book=? AND user_ref GLOB ? GROUP BY caller
+    """, (store.book, f"s{session}.*")))
+    return dict(chat=sum(groups.values()), assistant=groups.get("chat", 0),
+                editor=groups.get("editor", 0), title=groups.get("title", 0))
+
+
+async def show_settings(store, session=None):
+    import chainlit as cl
+    from chainlit.input_widget import TextInput
+
+    data = refresh()
+    amounts = chat_costs(store, session)
+    fields = [("chat", "Этот чат", amounts["chat"]),
+              ("assistant", "Ответы ассистента", amounts["assistant"]),
+              ("editor", "Правка отчёта", amounts["editor"])]
+    if amounts["title"]:
+        fields.append(("title", "Название чата", amounts["title"]))
+    fields.extend([("total", "Всего в этой копии Knit", data["total_rub"]),
+                   ("balance", "Остаток по последнему ответу провайдера", data["balance_rub"])])
+    await cl.ChatSettings([
+        TextInput(id="spend_" + key, label=label, disabled=True,
+                  initial=f"{amount:.2f} ₽" if amount is not None else "Нет данных")
+        for key, label, amount in fields
+    ]).send()
 
 
 def report(data):
