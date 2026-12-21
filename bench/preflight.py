@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Three independent research questions before the long calibration."""
 import asyncio
+import hashlib
 import os
 from contextlib import closing
 from pathlib import Path
 
-from knit.report.chat import answer, model_client
+from knit.report.chat import answer, model_client, PROMPT
 from knit.report.papers import EuropePMC
 from knit.report.store import Store
 from .limits import Budget, spent
@@ -22,7 +23,14 @@ async def quiet(text):
 
 
 async def check(folder, i, question):
-    with closing(Store(folder / f"check-{i}.sqlite", "preflight")) as s:
+    path = folder / f"check-{i}.sqlite"
+    if path.exists():
+        with closing(Store(path, "preflight")) as old:
+            first = old.db.execute("SELECT prompt_sha FROM model_calls LIMIT 1").fetchone()
+        if first and first[0] != hashlib.sha256(PROMPT.encode()).hexdigest():
+            from uuid import uuid4
+            path.rename(folder / f"check-previous-{uuid4().hex}.sqlite")
+    with closing(Store(path, "preflight")) as s:
         if not s.history(1):
             s.ask(s.new_session(), question)
         if len(s.history(1)) < 2:

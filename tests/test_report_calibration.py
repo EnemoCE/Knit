@@ -61,7 +61,7 @@ class CalibrationTest(unittest.IsolatedAsyncioTestCase):
                 with patch.object(c, "checks", return_value=(Decimal(1), Decimal(0))), patch.object(
                         c, "model_client", return_value=model), patch.object(
                         c, "tokenizer", return_value=Counter()), patch.dict(
-                        "os.environ", {"KNIT_MODEL": model.model_name}):
+                        "os.environ", {"KNIT_MODEL": model.model_name, "KNIT_ALLOW_REMOTE": "1"}):
                     await c.run(args)
                     args.exchanges = 11
                     await c.run(args)
@@ -79,6 +79,9 @@ class CalibrationTest(unittest.IsolatedAsyncioTestCase):
                 with (folder/"stats.csv").open() as f:
                     data = list(csv.DictReader(f))
                 self.assertEqual(data[-1]["chat_tokens"], "2")
+                self.assertEqual(data[-1]["all_tokens"], "22")
+                self.assertEqual(data[-1]["with_docs"], "22")
+                self.assertEqual(json.loads((folder/"manifest.json").read_text())["plan_exchanges"], 40)
                 self.assertIn("s2.2", (folder/"dialog.md").read_text())
                 self.assertIn("2.20", (folder/"stats.md").read_text())
             finally:

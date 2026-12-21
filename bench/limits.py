@@ -42,8 +42,8 @@ class Budget:
         self.db = db
         self.maximum = Decimal(str(maximum))
         self.tokenizer = tokenizer
-        if not self.maximum.is_finite() or not 0 < self.maximum <= 300:
-            raise ValueError("Лимит калибровки должен быть от 0 до 300 ₽")
+        if not self.maximum.is_finite() or self.maximum <= 0:
+            raise ValueError("Лимит калибровки должен быть положительным")
 
     def __call__(self, messages, params):
         if os.environ.get("KNIT_MODEL") != "mimo-v2.6-pro":

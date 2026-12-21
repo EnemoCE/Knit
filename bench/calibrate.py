@@ -91,6 +91,10 @@ def checks(folder):
         if not path.exists():
             raise StopRun("Запустите bench.preflight")
         with closing(sqlite3.connect(path)) as db:
+            expected = hashlib.sha256(PROMPT.encode()).hexdigest()
+            if not db.execute("SELECT 1 FROM model_calls WHERE reply_ref IS NOT NULL AND prompt_sha=?",
+                              (expected,)).fetchone():
+                raise StopRun("Контрольный ответ получен с другим промптом. Повторите проверку.")
             if db.execute("SELECT count(DISTINCT name) FROM tool_calls WHERE error IS NULL").fetchone()[0] < 2:
                 raise StopRun("Нет успешной проверки поиска и открытия статей")
             if not db.execute("SELECT 1 FROM chat_messages WHERE role='assistant'").fetchone():
@@ -128,6 +132,8 @@ async def run(args):
                     simulator_sha=hashlib.sha256(SIMULATOR.encode()).hexdigest(),
                     tokenizer_sha=TOKENIZER_SHA, preflight_rub=str(preflight), reserve_rub=str(reserve))
         manifest = folder / "manifest.json"
+        if not manifest.exists() or "plan_exchanges" in json.loads(manifest.read_text()):
+            meta["plan_exchanges"] = agenda["exchanges"]
         if manifest.exists() and json.loads(manifest.read_text()) != meta:
             raise StopRun("Параметры изменились, проверьте manifest.json")
         manifest.write_text(json.dumps(meta, indent=2))
@@ -148,7 +154,7 @@ async def run(args):
                 recent = store.history(session)
                 if len(recent) == 2*((n-1)%10):
                     history = [msg for i in range(1, session+1) for msg in store.history(i)]
-                    messages = simulation(agenda, n, args.exchanges, history)
+                    messages = simulation(agenda, n, meta.get("plan_exchanges", 20), history)
                     text = await simulate(store, client, trace, session, ref, messages, budget)
                     store.ask(session, text)
                     with db:
@@ -164,7 +170,7 @@ async def run(args):
                     db.execute("UPDATE exchanges SET done_ms=? WHERE n=?", (round(time.time()*1000), n))
                 print(f"{n}/{args.exchanges}, {spent(db)} ₽ + {preflight} ₽ checks", flush=True)
             finally:
-                export(store, folder, tok, preflight)
+                export(store, folder, tok, preflight, agenda)
 
 
 def main():
@@ -175,21 +181,31 @@ def main():
     parser.add_argument("--export-only", action="store_true", help="Пересобрать файлы без вызовов модели")
     args = parser.parse_args()
     if args.export_only:
-        key = json.loads(args.plan.read_text(encoding="utf-8"))["id"]
+        agenda = json.loads(args.plan.read_text(encoding="utf-8"))
+        key = agenda["id"]
         folder = Path("runs/calibration") / key
         meta = json.loads((folder/"manifest.json").read_text())
         if not (folder/"journal.sqlite").is_file() or not Path("runs/tokenizer.json").exists():
             parser.error("Нужны локальные журнал и словарь")
         with closing(Store(folder/"journal.sqlite", key)) as store:
             store.db.execute("BEGIN")
-            export(store, folder, tokenizer(), Decimal(meta["preflight_rub"]))
+            export(store, folder, tokenizer(), Decimal(meta["preflight_rub"]), agenda)
         return
-    if not args.max_rub.is_finite() or not 0 < args.max_rub <= 300 or args.exchanges < 1:
+    if not args.max_rub.is_finite() or args.max_rub <= 0 or args.exchanges < 1:
         parser.error("Проверьте бюджет и число обменов")
-    try:
-        asyncio.run(run(args))
-    except (StopRun, spend.BudgetReached) as exc:
-        raise SystemExit(str(exc)) from None
+    for attempt in range(3):
+        try:
+            asyncio.run(run(args))
+            return
+        except (StopRun, spend.BudgetReached) as exc:
+            if attempt < 2 and str(exc) in {"timeout", "APITimeoutError", "ReadTimeout", "empty",
+                                          "APIConnectionError", "OpenAIConnectionError"}:
+                time.sleep(2**(attempt+1))
+                continue
+            data = spend.refresh()
+            raise SystemExit(f"{exc}. Подтверждено в этой копии {data['total_rub']:.2f} ₽. "
+                             f"Последний остаток — {data['balance_rub']} ₽. "
+                             "Повторите команду для продолжения с места остановки.") from None
 
 
 if __name__ == "__main__":

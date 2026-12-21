@@ -33,12 +33,37 @@ def markdown_message(text):
     return re.sub(r"^(#{1,6}) ", lambda m: "#" * min(6, len(m[1])+3) + " ", text, flags=re.M)
 
 
-def export(store, folder, tok, preflight):
+INPUT = CONTEXT - OUTPUT
+
+
+def active_ms(events):
+    # Union of actual calls. Parallel tool requests overlap, process downtime is excluded.
+    elapsed = end = 0
+    for event in sorted(events, key=lambda x: x["started_ms"]):
+        start = event["started_ms"]
+        stop = start + event["elapsed_ms"]
+        elapsed += max(0, stop-max(start, end))
+        end = max(end, stop)
+    return elapsed
+
+
+def export(store, folder, tok, preflight, agenda):
     db = store.db
     def size(text):
         return len(tok.encode(text, add_special_tokens=False).ids)
-    dialog = ["# Система вознаграждения у крысы", "",
+    dialog = ["# " + agenda["topic"], "",
               "Калибровочный диалог двух моделей MiMo. Ответы и ссылки требуют научной проверки.", ""]
+    local = provider = 0
+    for reply, out, thinking in db.execute("""
+        SELECT response,output_tokens,reasoning_tokens FROM model_calls
+        WHERE caller='chat' AND reply_ref IS NOT NULL AND reasoning_tokens IS NOT NULL
+    """):
+        if out is not None and out > thinking:
+            local += size(reply)
+            provider += out - thinking
+    ratio = provider / local if local else 1
+    scale = ratio if abs(ratio-1) > .02 else 1
+    all_text = all_materials = 0
     stats, total, context = [], 0, 0
     for n, session, ref, trace, start, done in db.execute("SELECT * FROM exchanges ORDER BY n"):
         if (n-1) % 10 == 0:
@@ -50,24 +75,40 @@ def export(store, folder, tok, preflight):
         history = {r: t for r, _, t in store.history(session)}
         user = history.get(ref, "")
         reply_ref = next((c["reply_ref"] for c in assistant if c["reply_ref"]), "")
-        reply = history.get(reply_ref, "")
+        final = assistant[-1] if assistant else {}
+        reply = final.get("response", "") if reply_ref else ""
         dialog.extend([f"### Обмен {n}", "", f"**{ref} · Пользователь**", "", user, ""])
-        if tools:
-            dialog.extend([f"**Шаги поиска и чтения · {len(tools)}**", ""])
+        notes = []
+        for call in assistant:
+            if call["finish_reason"] == "tool_calls" and not call["error"]:
+                note = json.loads(call["response"])["content"]
+                if note:
+                    notes.append(note)
+                    dialog.extend(["**MiMo · по ходу поиска**", "", markdown_message(note), ""])
             for t in tools:
-                dialog.extend([*tool_lines(t), ""])
+                if t["parent_id"] == call["span_id"]:
+                    dialog.extend([*tool_lines(t), ""])
         dialog.extend([f"**{reply_ref} · MiMo**" if reply else "**Ответ не завершён**",
                        "", markdown_message(reply), "", "---", ""])
+        reply = "".join(notes) + reply
         materials = [json.loads(t["output"]) for t in tools if t["name"] == "open_paper"]
         texts = [m["text"] for m in materials if "text" in m]
         user_tokens, reply_tokens = size(user), size(reply)
+        material_tokens = sum(map(size, texts))
         context += user_tokens + reply_tokens
+        all_text += user_tokens + reply_tokens
+        all_materials += material_tokens
         cost = sum(c["cost_rub"] or 0 for c in calls)
         total += cost
         errors = [f"{c['kind']}/{c['outcome']}/{c['error']}" for c in calls + tools if c["error"]]
-        final = assistant[-1] if assistant else {}
-        chat_start = assistant[0]["started_ms"] if assistant else None
-        ttft = final.get("ttft_ms")
+        first = next((c for c in assistant if c["reply_ref"] or
+                      (c["finish_reason"] == "tool_calls" and not c["error"]
+                       and json.loads(c["response"])["content"])), None)
+        ttft = None
+        if first and first["ttft_ms"] is not None:
+            ttft = active_ms([c for c in assistant + tools if c["started_ms"] < first["started_ms"]])
+            ttft += first["ttft_ms"]
+        searches = [t for t in tools if t["name"] == "search_papers"]
         stats.append(dict(
             n=n, session=session, status="ok" if done else "incomplete", user_chars=len(user),
             user_tokens=user_tokens, answer_chars=len(reply), answer_tokens=reply_tokens,
@@ -75,13 +116,18 @@ def export(store, folder, tok, preflight):
             cached_tokens=sum(c.get("cached_tokens") or 0 for c in assistant),
             peak_input=max((c["input_tokens"] or 0 for c in assistant), default=0),
             reasoning=sum(c["reasoning_tokens"] or 0 for c in assistant),
-            searches=sum(t["name"] == "search_papers" for t in tools), opened=len(texts),
+            searches=sum(not t["error"] for t in searches),
+            failed_searches=sum(bool(t["error"]) for t in searches), opened=len(texts),
             full_texts=sum(bool(m.get("full")) for m in materials),
-            material_chars=sum(map(len, texts)), material_tokens=sum(map(size, texts)),
-            ttft_ms=final["started_ms"]-chat_start+ttft if ttft is not None and reply else None,
-            answer_ms=done-chat_start if done and chat_start else None, exchange_ms=done-start if done else None,
+            material_chars=sum(map(len, texts)), material_tokens=material_tokens,
+            ttft_ms=ttft, answer_ms=active_ms(assistant+tools) if done else None,
+            exchange_ms=active_ms(calls+tools) if done else None,
+            wall_ms=done-start if done else None,
             cost_rub=round(cost, 4), total_rub=round(total, 4), chat_tokens=context,
-            context_percent=round(100*context/CONTEXT, 3), errors=", ".join(errors),
+            context_percent=round(100*context/INPUT, 3),
+            all_tokens=round(all_text*scale), all_percent=round(100*all_text*scale/INPUT, 3),
+            with_docs=round((all_text+all_materials)*scale),
+            with_docs_percent=round(100*(all_text+all_materials)*scale/INPUT, 3), errors=", ".join(errors),
             trace_id=trace))
     (folder/"dialog.md").write_text("\n".join(dialog), encoding="utf-8")
     if not stats:
@@ -110,13 +156,27 @@ def export(store, folder, tok, preflight):
         duration = sum(s["exchange_ms"] for s in complete)/1000
         lines += [
             f"Максимальный размер переписки в одном чате — {max(s['chat_tokens'] for s in complete)} токенов "
-            f"({max(s['context_percent'] for s in complete):.2f}% окна). Пиковый вход одного запроса — {max(s['peak_input'] for s in complete)} токенов.",
-            f"При сохранении средней длины в непрерывном чате половина окна ожидается около обмена {ceil(CONTEXT/2/turns)}, "
-            f"всё окно — около {ceil(CONTEXT/turns)}. Это линейная оценка. Каждые 10 обменов история здесь начинается заново.",
-            "", f"Сумма видимых реплик всех чатов — {round(turns*count)} токенов. "
-            f"Если склеить 40 похожих обменов для читателя, это около {40*turns:,.0f} токенов "
-            f"({4000*turns/CONTEXT:.1f}% окна). С полным резервом выхода вход исчерпается около "
-            f"обмена {ceil((CONTEXT-OUTPUT)/turns)} ещё до учёта системного промпта и результатов поиска.",
+            f"({max(s['context_percent'] for s in complete):.2f}% доступного входа). "
+            f"Пиковый вход одного запроса — {max(s['peak_input'] for s in complete)} токенов.",
+            "", f"Во всех чатах вместе — {complete[-1]['all_tokens']:,} токенов реплик "
+            f"({complete[-1]['all_percent']:.2f}%). С открытыми материалами — {complete[-1]['with_docs']:,} "
+            f"({complete[-1]['with_docs_percent']:.2f}%). Доли ниже рассчитаны от {INPUT:,} доступных токенов.",
+            "", f"Сверка финальных ответов по usage без рассуждений — {provider:,} токенов против "
+            f"{local:,} по словарю. Отношение {ratio:.4f}. Коэффициент сквозных рядов {scale:.4f} "
+            "(коррекция при расхождении свыше 2%).",
+            "", f"Имитатор получил план на {manifest.get('plan_exchanges', 20)} обменов. "
+            f"В файле сценария указано {agenda.get('exchanges', 40)}. Каждые 10 обменов у ассистента новый чат.",
+            "", "### Когда закончится место", "",
+            f"Для непройденных порогов дана линейная оценка по {count} завершённым обменам "
+            "с постоянным средним приростом. Указан номер первого обмена на пороге.",
+            "", "| Что читает модель | 10% | 50% | 100% |", "|---|---:|---:|---:|"]
+        for key, label in (("all_tokens", "Переписка"), ("with_docs", "Переписка и материалы")):
+            cells = []
+            for part in (.1, .5, 1):
+                hit = next((s["n"] for s in complete if s[key] >= part*INPUT), None)
+                cells.append(str(hit) if hit else f"≈ {ceil(part*INPUT*count/max(1, complete[-1][key]))}")
+            lines.append(f"| {label} | " + " | ".join(cells) + " |")
+        lines += [
             "", f"В среднем в ответе {mean(s['answer_tokens'] for s in complete):.0f} токенов. "
             f"В паре реплик {turns:.0f}, с текстами открытых статей {with_docs:.0f}. "
             f"Поиск был в {sum(s['searches']>0 for s in complete)}/{count} ответов, в среднем {mean(s['searches'] for s in complete):.2f} запроса.",
@@ -126,7 +186,10 @@ def export(store, folder, tok, preflight):
             "", f"Завершённые обмены заняли {duration/60:.1f} мин. Среднее время с имитатором — {duration/count:.1f} с. "
             f"Средняя цена — {mean(s['cost_rub'] for s in complete):.2f} ₽.", ""]
         for target in (40, 100):
-            lines.append(f"- При том же режиме {target} обменов займут около {duration*target/count/60:.1f} мин и обойдутся в {mean(s['cost_rub'] for s in complete)*target:.2f} ₽.")
+            lines.append(f"- {target} обменов при том же режиме — около {duration*target/count/60:.1f} мин "
+                         f"и {mean(s['cost_rub'] for s in complete)*target:.2f} ₽. "
+                         f"Реплики займут {turns*scale*target:,.0f} токенов ({100*turns*scale*target/INPUT:.1f}%), "
+                         f"с материалами — {with_docs*scale*target:,.0f} ({100*with_docs*scale*target/INPUT:.1f}%).")
     inp, cached, hits, measured, calls = db.execute("""
         SELECT sum(input_tokens),sum(cached_tokens),sum(cached_tokens>0),
                count(cached_tokens),count(*) FROM model_calls WHERE error IS NOT 'budget'
@@ -140,12 +203,18 @@ def export(store, folder, tok, preflight):
               f"Повторный вход обнаружен в {hits or 0}. Из {inp or 0} токенов входа "
               f"провайдер отметил {cached or 0} как кэшированные ({100*(cached or 0)/(inp or 1):.1f}%). "
               "Цена по журналу взята из usage.cost. Попадание в кэш при следующем чтении не гарантировано.",
-              "", "## Размеры и поиск", "",
-              "| № | Чат | Вопрос, зн. / ток. | Ответ, зн. / ток. | Вход, сумма / пик | Рассуждения | Поиск | Открыто / полных | Материалы, зн. / ток. | Чат, ток. / % окна |",
+              "", "## Вход ассистента и объём для читателя", "",
+              "| № | Чат | Вход ассистента, пик | Все реплики, ток. / % | С материалами, ток. / % |",
+              "|---:|---:|---:|---:|---:|"]
+    for s in stats:
+        lines.append(("| {n} | {session} | {peak_input} | {all_tokens} / {all_percent}% | "
+                      "{with_docs} / {with_docs_percent}% |").format(**s))
+    lines += ["", "## Размеры и поиск", "",
+              "| № | Чат | Вопрос, зн. / ток. | Ответ, зн. / ток. | Вход, сумма / пик | Рассуждения | Поиск, успех / сбой | Открыто / полных | Материалы, зн. / ток. | Чат, ток. / % входа |",
               "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for s in stats:
         lines.append(("| {n} | {session} | {user_chars} / {user_tokens} | {answer_chars} / {answer_tokens} | "
-                      "{input_tokens} / {peak_input} | {reasoning} | {searches} | {opened} / {full_texts} | "
+                      "{input_tokens} / {peak_input} | {reasoning} | {searches} / {failed_searches} | {opened} / {full_texts} | "
                       "{material_chars} / {material_tokens} | {chat_tokens} / {context_percent}% |").format(**s))
     lines += ["", "## Время и стоимость", "",
               "| № | До начала ответа, мс | Ответ с поиском, мс | Весь обмен, мс | ₽ | Всего, ₽ | Состояние | Сбои |",
@@ -156,6 +225,8 @@ def export(store, folder, tok, preflight):
     lines += ["", "## Как читать числа", "",
               "Токены видимого текста оценены локальным [словарём MiMo V2.6 Pro RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/blob/main/tokenizer.json). "
               "Вход и рассуждения ассистента взяты из usage всех его шагов. Цена включает имитатора. "
+              "Время обмена — сумма интервалов вызовов без простоев между перезапусками. Параллельные шаги учтены один раз. "
+              "Календарное время есть в CSV в поле wall_ms. "
               "Время до первого токена видимого ответа отсчитывается от первого запроса ассистента и включает поиск. "
               "Размер чата включает только видимые реплики. Открытые статьи сохраняются отдельно и подаются на текущем ходу. "
               "В объёме материалов учитывается каждое успешное открытие, включая повторные. "
