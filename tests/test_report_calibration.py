@@ -29,6 +29,12 @@ class BudgetTest(unittest.TestCase):
 
 
 class CalibrationTest(unittest.IsolatedAsyncioTestCase):
+    def test_reader_citations_preserve_receptor_names(self):
+        from bench.export import reader_text
+        url = "https://europepmc.org/article/MED/123"
+        self.assertEqual(reader_text("D2 · d2 [d2] s1.4 d9", {"2": url}),
+                         f"D2 · [[2]]({url}) [[2]]({url}) чат 1, реплика 4 [источник не найден]")
+
     async def test_resume_and_session_boundary(self):
         from bench import calibrate as c
         from knit.report.store import Store
@@ -88,7 +94,7 @@ class CalibrationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(data[-1]["all_tokens"], "22")
                 self.assertEqual(data[-1]["with_docs"], "22")
                 self.assertEqual(json.loads((folder/"manifest.json").read_text())["plan_exchanges"], 40)
-                self.assertIn("s2.2", (folder/"dialog.md").read_text())
+                self.assertIn("чат 2, реплика 2", (folder/"dialog.md").read_text())
                 self.assertIn("до 25.00 ₽", (folder/"stats.md").read_text())
                 self.assertIn("2.20", (folder/"stats.md").read_text())
             finally:

@@ -28,6 +28,20 @@ def tool_lines(tool):
     return [f"**Открыта статья** · {output['ref']} · [{output['title']}]({output['url']}) · {access}{warning}"]
 
 
+def reader_text(text, papers):
+    """Keep the original transcript in SQLite, link only the reader's copy."""
+    def cite(match):
+        number = match[1] or match[2]
+        url = papers.get(number)
+        return f"[[{number}]]({url})" if url else "[источник не найден]"
+
+    parts = re.split(r"(https?://[^\s)]+)", text)
+    for i in range(0, len(parts), 2):
+        prose = re.sub(r"\bs(\d+)\.(\d+)\b", r"чат \1, реплика \2", parts[i])
+        parts[i] = re.sub(r"\[d(\d+)\]|\bd(\d+)\b", cite, prose)
+    return "".join(parts)
+
+
 def markdown_message(text):
     # Keep headings within the exchange when navigating the Markdown outline.
     return re.sub(r"^(#{1,6}) ", lambda m: "#" * min(6, len(m[1])+3) + " ", text, flags=re.M)
@@ -53,6 +67,8 @@ def export(store, folder, tok, preflight, agenda):
         return len(tok.encode(text, add_special_tokens=False).ids)
     dialog = ["# " + agenda["topic"], "",
               "Калибровочный диалог двух моделей MiMo. Ответы и ссылки требуют научной проверки.", ""]
+    papers = {str(n): url for n, url in db.execute(
+        "SELECT num,url FROM chat_papers WHERE book=?", (store.book,))}
     local = provider = 0
     for reply, out, thinking in db.execute("""
         SELECT response,output_tokens,reasoning_tokens FROM model_calls
@@ -77,7 +93,7 @@ def export(store, folder, tok, preflight, agenda):
         reply_ref = next((c["reply_ref"] for c in assistant if c["reply_ref"]), "")
         final = assistant[-1] if assistant else {}
         reply = final.get("response", "") if reply_ref else ""
-        dialog.extend([f"### Обмен {n}", "", f"**{ref} · Пользователь**", "", user, ""])
+        dialog.extend([f"### Вопрос {n}", "", f"**{ref} · Пользователь**", "", user, ""])
         notes = []
         for call in assistant:
             if call["finish_reason"] == "tool_calls" and not call["error"]:
@@ -129,7 +145,7 @@ def export(store, folder, tok, preflight, agenda):
             with_docs=round((all_text+all_materials)*scale),
             with_docs_percent=round(100*(all_text+all_materials)*scale/INPUT, 3), errors=", ".join(errors),
             trace_id=trace))
-    (folder/"dialog.md").write_text("\n".join(dialog), encoding="utf-8")
+    (folder/"dialog.md").write_text(reader_text("\n".join(dialog), papers), encoding="utf-8")
     if not stats:
         return
     with (folder/"stats.csv").open("w", newline="", encoding="utf-8") as f:
