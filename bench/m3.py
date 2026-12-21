@@ -144,7 +144,7 @@ def _example(case, group, q):
     return lines
 
 
-def _write_rows(out, examples, digest):
+def _write_rows(out, examples, digest, protocol):
     review = []
     with (out/"questions.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=FIELDS, lineterminator="\n")
@@ -153,7 +153,7 @@ def _write_rows(out, examples, digest):
             grade = row["grades"][q["id"]]
             answer = row["answers"][q["id"]]
             review.append([q["question"], q["answer"], answer, grade["verdict"], "", ""])
-            writer.writerow(dict(protocol="report-m3", dataset_sha256=digest, split="dev", case=case,
+            writer.writerow(dict(protocol=protocol, dataset_sha256=digest, split="dev", case=case,
                                  step=q["id"], method=method, adapter_version="2", repeat=row["repeat"],
                                  expected=encoded({k:q[k] for k in ("answer", "key_points", "wrong_if")}),
                                  actual=encoded(dict(answer=answer, **grade)), passed=int(grade["verdict"] == "correct"),
@@ -165,13 +165,13 @@ def _write_rows(out, examples, digest):
         writer.writerows(review[:30])
 
 
-def report(out, db, cases, results, reader, judge):
+def report(out, db, cases, results, reader, judge, *, protocol="report-m3", title="М3"):
     out.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(encoded(cases).encode()).hexdigest()
     save_json(out/"questions.json", {c["id"]:c["questions"] for c in cases})
     save_json(out/"screen.json", screen(cases, results))
     save_json(out/"answers.json", {key:g["rows"] for key,g in results.items()})
-    lines = ["# М3 · Что сохраняют три способа чтения", "",
+    lines = [f"# {title} · Что сохраняют три способа чтения", "",
              "Три синтетических диалога, по одному на тип сценария. Вопросы заложены до проверки. "
              "По одному измерению на метод после отсева. В основной показатель входят только полные ответы.", "",
              f"Читатель — {reader}. Судья — {judge}. Для каждого ответа взята худшая из двух оценок. "
@@ -200,7 +200,9 @@ def report(out, db, cases, results, reader, judge):
         n = len(case["questions"])
         lines.append(f"| {name} | {ratio(n-len(selected), n)} | {len(selected)} | {controls[0]} | {controls[1]} |")
         for method, row in group["rows"].items():
-            ms, cost, inp, _ = measure(db, row["trace"])
+            traces = row.get("trace_by_id", {})
+            calls = {trace:measure(db,trace) for trace in dict.fromkeys(traces.values() or [row["trace"]])}
+            ms, cost, inp = [sum(call[i] or 0 for call in calls.values()) for i in range(3)]
             labels, focus = Counter(), []
             for q in selected:
                 g = row["grades"][q["id"]]
@@ -209,7 +211,8 @@ def report(out, db, cases, results, reader, judge):
                 labels[g["verdict"]] += 1
                 if q.get("focus"):
                     focus.append(g["verdict"] == "correct")
-                examples.append((key, method, q, row, ms))
+                trace = traces.get(q["id"], row["trace"])
+                examples.append((key, method, q, dict(row, trace=trace), calls[trace][0]))
             scores[key, method] = (sum(focus), len(focus))
             table.append(f"| {name} | {method} | {ratio(labels['correct'],len(selected))} | "
                          f"{ratio(labels['partial'],len(selected))} | {ratio(*scores[key,method])} | "
@@ -217,11 +220,12 @@ def report(out, db, cases, results, reader, judge):
         for q in selected:
             errors = [m for m,r in group["rows"].items() if r["grades"][q["id"]]["verdict"] != "correct"]
             review_cases.append((sum(m != "no-context" for m in errors), case, group, q))
-    _write_rows(out, examples, digest)
+    _write_rows(out, examples, digest, protocol)
     lines += ["", f"Сохранено {ratio(retained,total)}. Оба слепых результата выше даны по всем вопросам.", "",
               "## Сравнение на отобранных вопросах", "", *table, "",
               "Строка no-context повторно использует первый слепой ответ и смещена самим отбором. "
-              "Цена, время и вход относятся к целому запросу читателя. Для слепого читателя это запрос до отсева. "
+              "Цена, время и вход суммированы по запросам читателя, размер контекста дан на один запрос. "
+              "Для слепого читателя взяты запросы до отсева. "
               "Другие методы получают соответственно весь диалог, заметки без правок и готовый отчёт.", "",
               "## Проверки по сценариям", "",
               f"- Большинство вопросов прошло фильтр — {'да' if 2*retained>total else 'нет'}."]
