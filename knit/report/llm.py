@@ -7,6 +7,7 @@ repository root (see ``.env.example``):
     KNIT_BASE     base URL ending in /v1
     KNIT_API_KEY  bearer token
     KNIT_MODEL    default model id
+    KNIT_ALLOW_REMOTE  set to 1 to allow external HTTPS requests
 
 Smoke test from the repository root:
 
@@ -20,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +29,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class LLMError(RuntimeError):
     """The provider could not be reached or refused the request."""
+
+
+class RemoteDisabled(LLMError):
+    """The notebook owner has not enabled external model calls."""
 
 
 def load_env(path=ROOT / ".env"):
@@ -41,17 +47,25 @@ def load_env(path=ROOT / ".env"):
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
-def _settings():
+def settings():
     load_env()
     base = os.environ.get("KNIT_BASE", "").rstrip("/")
     key = os.environ.get("KNIT_API_KEY", "")
-    if not base.startswith("https://") or not key:
-        raise LLMError("Set KNIT_BASE (https://…/v1) and KNIT_API_KEY, see .env.example")
+    url = urlsplit(base)
+    if not url.hostname or url.scheme not in ("http", "https") or url.username is not None:
+        raise LLMError("Проверьте KNIT_BASE в .env")
+    if url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        if os.getenv("KNIT_ALLOW_REMOTE") != "1":
+            raise RemoteDisabled("Внешняя модель отключена. Для отправки данных задайте KNIT_ALLOW_REMOTE=1 в .env.")
+        if url.scheme != "https":
+            raise LLMError("Внешняя модель требует HTTPS")
+    if not key:
+        raise LLMError("Задайте KNIT_API_KEY в .env")
     return base, key
 
 
 def _call(method, path, body=None, timeout=120):
-    base, key = _settings()
+    base, key = settings()
     request = Request(
         base + path,
         data=None if body is None else json.dumps(body).encode("utf-8"),
