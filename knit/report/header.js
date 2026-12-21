@@ -46,6 +46,9 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:12px 20px}
+    #knit-timing:not([hidden]) {display:flex;align-items:center;justify-content:space-between;
+      gap:10px;padding:10px 16px 0;color:#565972;font-size:13px}
+    #knit-timing time {font-variant-numeric:tabular-nums;color:#493eb3;font-weight:600}
     .knit-size {padding:10px 16px 0;font-size:13px;color:#565972}
     .knit-wishes {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
     .knit-wishes small {float:right;color:#6257c9;font-weight:400}
@@ -73,6 +76,77 @@
   button.textContent = "Отчёт";
   const retry = panel.querySelector("#knit-retry");
   const status = panel.querySelector("header span");
+  const timing = document.createElement("div");
+  timing.id = "knit-timing";
+  timing.hidden = true;
+  timing.innerHTML = '<span></span><time role="timer" aria-live="off"></time>';
+  panel.querySelector(".knit-size").before(timing);
+  const stage = timing.querySelector("span");
+  const elapsed = timing.querySelector("time");
+  let startedAt = null, disconnected = false;
+  function tick() {
+    if (startedAt===null) return;
+    const total = Math.max(0, Math.floor((performance.now()-startedAt)/1000));
+    const pad = n => String(n).padStart(2,"0");
+    const hours = Math.floor(total/3600);
+    elapsed.textContent = (hours ? hours+":" : "") + pad(Math.floor(total/60)%60)+":"+pad(total%60);
+  }
+  setInterval(tick,1000);
+  function showTiming(next) {
+    disconnected=false;
+    const t=next.timing || {};
+    const running=next.enabled && (next.state==="running" || next.rebuild?.active);
+    const parts=[];
+    startedAt=null;
+    elapsed.textContent="";
+    if (running) {
+      parts.push(t.stage || "Готовим запрос");
+      if (Number.isFinite(t.elapsed_ms)) startedAt=performance.now()-t.elapsed_ms;
+    } else {
+      if (t.stage) parts.push(t.stage);
+      if (t.attempt) parts.push("Последняя попытка — "+t.attempt);
+      if (t.saved) parts.push("Подготовка версии "+next.version+" — "+t.saved);
+    }
+    stage.textContent=parts.join(" · ");
+    timing.hidden=!next.enabled || !parts.length;
+    tick();
+  }
+  function connectionLost() {
+    startedAt=null;
+    disconnected=true;
+    status.textContent="Нет связи с сервером";
+    button.textContent="Отчёт · нет связи";
+    timing.hidden=true;
+    offer.hidden=true;
+    retry.disabled=true;
+    panel.querySelector("#knit-stop").hidden=true;
+    const hint=panel.querySelector("p");
+    hint.hidden=false;
+    hint.textContent="Проверяем связь с Knit. Состояние обновления пока неизвестно.";
+  }
+  let poll;
+  function beginSync(post, thread) {
+    // At most one GET per thread. A write invalidates any older read even
+    // when an already-buffered response resolves after abort().
+    if (inFlight || (!post && (document.hidden || poll?.thread===thread))) return;
+    poll?.controller.abort();
+    poll=null;
+    if (post) {
+      inFlight=true;
+      return {current:()=>thread===threadId(), finish:()=>{inFlight=false}};
+    }
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),8000);
+    poll={controller,thread};
+    return {
+      signal:controller.signal,
+      current:()=>poll?.controller===controller && thread===threadId(),
+      finish:()=>{
+        clearTimeout(timeout);
+        if(poll?.controller===controller) poll=null;
+      }
+    };
+  }
   function toggle(open) {
     panel.hidden = !open;
     document.body.classList.toggle("knit-open",open);
@@ -84,6 +158,7 @@
   });
   function apply(next) {
     state = next;
+    showTiming(state);
     updateFindings(state);
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
@@ -108,29 +183,33 @@
   }
   async function sync(action="status", data) {
     const post = action!=="status";
-    if (!post && (inFlight || document.hidden)) return;
-    if (post) inFlight = true;
+    const thread = threadId();
+    const request = beginSync(post, thread);
+    if (!request) return;
     try {
-      const thread = threadId();
       if (currentThread !== thread) {
         currentThread=thread;
         manual=muted=false;
       }
       if(action==="repeat") await flush();
       const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {
-        method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"},
+        method: post?"POST":"GET",signal:request.signal,cache:"no-store",headers:{"X-Knit":"1"},
         body:action==="repeat" ? wishes.value : JSON.stringify(data)});
+      if (!request.current()) return;
       if(r.status===409) { window.alert((await r.json()).detail); return; }
       if(!r.ok) throw Error();
       const next = await r.json();
-      if(thread===threadId() && (post || !inFlight)) apply(next);
+      if (!request.current()) return;
+      apply(next);
       if(action==="start") toggle(true);
     } catch {
-      if(post) window.alert("Не удалось связаться с Knit. Обновите страницу и повторите.");
-    } finally {if(post) inFlight=false}
+      if (!request.current()) return;
+      connectionLost();
+      if(post) window.alert("Не удалось подтвердить действие. Дождитесь восстановления связи с Knit.");
+    } finally {request.finish()}
   }
   button.onclick = ()=> {
-    if(state.enabled) toggle(panel.hidden);
+    if(disconnected || state.enabled) toggle(panel.hidden);
     else {muted = false;manual = offer.hidden; muted = !manual; offer.hidden = !manual}
   };
   panel.querySelector("#knit-close").onclick = ()=>toggle(false);
