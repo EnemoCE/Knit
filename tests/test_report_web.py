@@ -14,6 +14,33 @@ from knit.report.versions import Report, Versions, Section
 
 
 class ReportPage(unittest.TestCase):
+    def test_wishes_scopes_and_clearing(self):
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        with closing(Store()) as s:
+            web.wishes.save(s,"Общее", general=True)
+            self.client.post("/knit/wishes",headers=headers,content="Только тут")
+            self.assertEqual(self.client.get("/knit/status").json()["wishes"],"Только тут")
+            with closing(Store(book="other")) as other:
+                self.assertEqual(web.wishes.combined(other),"Ко всем отчётам: Общее")
+            self.client.post("/knit/wishes",headers=headers,content="")
+            self.assertEqual(web.wishes.read(s),"")
+            self.assertEqual(web.wishes.read(s,general=True),"Общее")
+
+    def test_manual_report_controls(self):
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        state = self.client.get("/knit/status").json()["rebuild"]
+        self.assertTrue(state["available"])
+        self.assertFalse(state["active"])
+        with patch.object(web.rebuild,"start") as start, patch.object(web.rebuild,"stop") as stop:
+            for name in ("repeat",):
+                self.assertEqual(self.client.post("/knit/"+name).status_code,403)
+                self.assertEqual(self.client.post("/knit/"+name,headers=headers).status_code,200)
+                start.assert_called_once()
+            start.side_effect = RuntimeError("Редактор уже работает")
+            self.assertEqual(self.client.post("/knit/repeat",headers=headers).status_code,409)
+            self.assertEqual(self.client.post("/knit/stop",headers=headers).status_code,200)
+            stop.assert_called_once()
+
     def setUp(self):
         from chainlit.auth import get_current_user
         root = TemporaryDirectory()
