@@ -6,7 +6,7 @@ import re
 from math import ceil
 from statistics import mean
 
-from .limits import CONTEXT, OUTPUT, unknown_reserve
+from .limits import CONTEXT, OUTPUT, unknown_reserve, missing_reserve
 
 
 def rows(db, table, trace):
@@ -138,12 +138,15 @@ def export(store, folder, tok, preflight, agenda):
         writer.writerows(stats)
     complete = [s for s in stats if s["status"] == "ok"]
     manifest = json.loads((folder/"manifest.json").read_text())
-    reserve = float(manifest["reserve_rub"]) + float(unknown_reserve(db))
+    missing = missing_reserve(folder)
+    reserve = float(manifest["reserve_rub"]) + float(unknown_reserve(db)) + sum(float(a) for a,_ in missing)
     lines = ["# Калибровка MiMo V2.6 Pro", "",
              f"Завершено обменов — {len(complete)}. Диалог стоил {total:.2f} ₽, с проверками — {float(preflight)+total:.2f} ₽.",
              "", f"Подтверждённая стоимость проверок — {float(preflight):.2f} ₽. "
              f"Отдельно зарезервировано {reserve:.2f} ₽ на запросы без цены. "
              "В расходы этот резерв не включён.",
+             *(f"В том числе до {amount:.2f} ₽ за вызов без записи в журнале. {reason}"
+               for amount, reason in missing),
              "", "## Контекст", "",
              f"[FAQ AITunnel](https://aitunnel.ru/faq/kakoj-kontekst-mimo-v2-6-pro) указывает окно {CONTEXT:,} токенов на вход и ответ вместе. "
              "[Карточка модели](https://aitunnel.ru/models/mimo-v2-6-pro) указывает 1 050 000. Для расчётов использовано меньшее значение. "

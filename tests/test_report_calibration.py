@@ -64,6 +64,12 @@ class CalibrationTest(unittest.IsolatedAsyncioTestCase):
                         "os.environ", {"KNIT_MODEL": model.model_name, "KNIT_ALLOW_REMOTE": "1"}):
                     await c.run(args)
                     args.exchanges = 11
+                    gap = Path("runs/calibration/reward-long/missing-calls.json")
+                    gap.write_text(json.dumps([dict(reserve_rub=299, reason="SQLite")]))
+                    with self.assertRaises(StopRun):
+                        await c.run(args)
+                    self.assertEqual(len(model.requests),20)
+                    gap.write_text(json.dumps([dict(reserve_rub=25, reason="SQLite")]))
                     await c.run(args)
                     await c.run(args)
                 self.assertEqual(len(model.requests), 22)
@@ -83,6 +89,7 @@ class CalibrationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(data[-1]["with_docs"], "22")
                 self.assertEqual(json.loads((folder/"manifest.json").read_text())["plan_exchanges"], 40)
                 self.assertIn("s2.2", (folder/"dialog.md").read_text())
+                self.assertIn("до 25.00 ₽", (folder/"stats.md").read_text())
                 self.assertIn("2.20", (folder/"stats.md").read_text())
             finally:
                 os.chdir(old)

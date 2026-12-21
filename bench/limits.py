@@ -14,6 +14,21 @@ class StopRun(RuntimeError):
     pass
 
 
+def missing_reserve(folder):
+    """Manual upper bounds for calls whose journal commit itself failed."""
+    path = folder / "missing-calls.json"
+    if not path.exists():
+        return []
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    result = []
+    for item in entries:
+        amount = Decimal(str(item["reserve_rub"]))
+        if not amount.is_finite() or amount <= 0 or not item["reason"].strip():
+            raise StopRun("Проверьте резерв в missing-calls.json")
+        result.append((amount, item["reason"]))
+    return result
+
+
 def unknown_reserve(db):
     # A transport failure can hide the provider's final usage. Charge its full
     # conservative reservation against the limit, separately from known costs.
