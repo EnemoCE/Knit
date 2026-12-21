@@ -170,3 +170,24 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         await edit(store,client,[q,a],"preview")
         self.assertNotIn("Конец",client.requests[0][-1]["content"])
         self.assertIn("Конец",client.requests[1][-1]["content"])
+
+    async def test_second_interruption_keeps_the_whole_draft(self):
+        with self.assertRaises(RuntimeError):
+            await self.run_model(Model(write("А")), "one", steps=1)
+        with self.assertRaises(RuntimeError):
+            await self.run_model(Model(write("Б"), ""), "two", resume="one", steps=2)
+        result = await self.run_model(Model("Добавлены оба раздела"), "three", resume="two")
+        self.assertEqual([s.body for s in result.report.sections], ["А","Б"])
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],2)
+
+    async def test_last_call_only_requests_summary(self):
+        class Final(Model):
+            async def astream(self, messages, tools):
+                self.tools = tools
+                async for chunk in super().astream(messages, tools):
+                    yield chunk
+        model = Final(write("Раздел"),"Добавлен раздел")
+        result = await self.run_model(model, steps=2)
+        self.assertEqual(model.tools, [])
+        self.assertEqual(len(result.report.sections),1)
+        self.assertEqual(len(model.requests),2)

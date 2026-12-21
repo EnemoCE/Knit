@@ -210,16 +210,30 @@ def setup(store):
 
 def restore(store, draft, operation, base):
     """Replay only tool outputs already accepted at the same report revision."""
-    rows = store.db.execute("""SELECT t.name,t.input,m.state_read FROM model_calls m
-        JOIN tool_calls t ON t.parent_id=m.span_id AND t.book=m.book
-        WHERE m.book=? AND m.parent_id=? AND m.caller='editor' AND t.outcome='ok'
-        ORDER BY m.rowid,t.rowid""", (store.book,operation)).fetchall()
-    if not rows or json.loads(rows[0][2]).get("version") != base:
-        return False
-    for name,args,_ in rows:
-        if name in ("write_section","delete_section","set_title","read_section"):
-            draft.apply(name,json.loads(args))
-    return True
+    chain = []
+    seen = set()
+    while operation:
+        if operation in seen:
+            return False
+        seen.add(operation)
+        rows = store.db.execute("""SELECT m.state_read,t.name,t.input FROM model_calls m
+            LEFT JOIN tool_calls t ON t.parent_id=m.span_id AND t.book=m.book AND t.outcome='ok'
+            WHERE m.book=? AND m.parent_id=? AND m.caller='editor'
+            ORDER BY m.rowid,t.rowid""", (store.book,operation)).fetchall()
+        if not rows:
+            return False
+        state = json.loads(rows[0][0])
+        if state.get("version") != base:
+            return False
+        operation = state.get("resumed_from")
+        chain.append(rows)
+    changed = False
+    for rows in reversed(chain):
+        for _, name, args in rows:
+            if name in ("write_section","delete_section","set_title","read_section"):
+                draft.apply(name,json.loads(args))
+                changed = changed or name != "read_section"
+    return changed
 
 
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
@@ -254,10 +268,12 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         report = previous.report if previous else Report(title, ())
         messages, visible, sources = inputs(store, report, triggers, threshold, preview)
         draft = Draft(versions, report, visible)
+        resumed_from = None
         if resume:
             old_inputs = db.execute("SELECT triggers FROM editor_runs WHERE book=? AND operation=?",
                                     (book,resume)).fetchone()
             if old_inputs and old_inputs[0] == journal.pack(triggers) and restore(store,draft,resume,base):
+                resumed_from = resume
                 snapshot = Report(draft.title,tuple(draft.sections))
                 messages.append(dict(role="user",content=prompt("resume")+"\n"+snapshot.render()))
         corrected = False
@@ -271,6 +287,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
                          history_messages=len(triggers), chat_span=origin)
+            if resumed_from:
+                state["resumed_from"] = resumed_from
             remaining = seconds - (time.monotonic() - start)
             try:
                 text, calls, model = await asyncio.wait_for(
@@ -320,18 +338,18 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         raise RuntimeError("budget")
     except (asyncio.TimeoutError, TimeoutError):
         outcome = "timeout"
-        summary = f"Шаг {count}. Время обновления истекло."
+        summary = f"Запрос редактора №{count}. Время обновления истекло."
         raise
     except RuntimeError as exc:
         outcome = journal.outcome(str(exc))
-        summary = (f"Шаг {count}. Редактор не успел завершить правки." if str(exc)=="budget"
-                   else f"Шаг {count}. Ошибка обращения к модели ({type(exc).__name__}).")
+        summary = (f"Запрос редактора №{count}. Редактор не успел завершить правки." if str(exc)=="budget"
+                   else f"Запрос редактора №{count}. Ошибка обращения к модели ({type(exc).__name__}).")
         raise
     except ValueError as exc:
-        summary = f"Шаг {count}. {exc}"
+        summary = f"Запрос редактора №{count}. {exc}"
         raise
     except (Exception, asyncio.CancelledError) as exc:
-        summary = f"Шаг {count}. Обновление прервано ({type(exc).__name__})."
+        summary = f"Запрос редактора №{count}. Обновление прервано ({type(exc).__name__})."
         raise
     finally:
         with db:
