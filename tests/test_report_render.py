@@ -19,6 +19,33 @@ class Render(unittest.TestCase):
         self.session = self.store.new_session()
         self.versions = Versions(self.store)
 
+    def test_collapsible_sections_keep_quote_links_and_print_everything(self):
+        from knit.report.pdf import _print_html
+
+        quote = "Один и тот же протокол"
+        self.store.ask(self.session, "Сравни", [("test.md", quote)])
+        section = Section("Обзор", "Краткий вывод.\n\n### Подробности\n\n"
+                          f'<src ref="d1" q="{quote}">Протоколы совпали.</src>')
+        v = self.versions.save(Report("Работа", (section, Section("Итог", "Конец."))), "op", "", [])
+        panel = fragment_html(v, self.store.source)
+        self.assertIn('data-expand="all">Развернуть всё</button>', panel)
+        self.assertIn('data-expand="none">Свернуть всё</button>', panel)
+        for sec in v.report.sections:
+            self.assertIn(f'<a href="#{sec.id}">{sec.title}</a>', panel)
+            self.assertIn(f'<section id="{sec.id}"><details class="chapter" open>'
+                          f'<summary><h2>{sec.title}</h2></summary>', panel)
+        chapter, sources = panel.split('id="sources"')
+        self.assertNotIn(quote, chapter)
+        self.assertIn('data-quote="quote-1"', chapter.split('class="more"')[1])
+        self.assertIn(f'<p id="quote-1">{quote} <a href="#cite-1"', sources)
+        self.assertIn('<details><summary>Цитируемые места (1)', sources)
+        printed = _print_html(panel)
+        disclosures = re.findall(r"<details([^>]*)>", printed)
+        self.assertEqual(len(disclosures), 4)
+        self.assertTrue(all("open" in attrs.split() for attrs in disclosures))
+        self.assertIn("Протоколы совпали.", printed)
+        self.assertIn(quote, printed)
+
     def test_details_and_trailing_source_excerpts(self):
         from knit.report.pdf import _print_html
         quote = "The projection included three distinct populations."
