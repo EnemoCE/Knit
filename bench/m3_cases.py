@@ -146,7 +146,7 @@ async def replay(case, client, folder):
             if not old or old[1] not in ("ok", "unchanged"):
                 if len(previous) > 2*n:
                     raise StopRun("Редактор не должен видеть будущие обмены")
-                await editor.edit(s, client, refs, uuid4().hex, resume=old[0] if old else None)
+                await editor.edit(s, client, refs, uuid4().hex, seconds=1800, resume=old[0] if old else None)
             version = versions.get(old[2]) if old and old[1]=="ok" else versions.get()
             if version:
                 (out/f"report-{n}.md").write_text(report_text(version), encoding="utf-8")
