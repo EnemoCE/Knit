@@ -91,13 +91,6 @@ class EuropePMC:
                 await asyncio.sleep(2 ** attempt)
 
     async def search_papers(self, query, limit=10):
-        if not query.strip():
-            raise QueryError("Нужен непустой научный запрос.")
-        if re.search(r"\bs\d+\.\d+\b", query, re.I):
-            raise QueryError("Уберите адрес реплики из запроса.")
-        if re.search(r"@|\bsk-[A-Za-z0-9_-]{16,}", query):
-            raise QueryError("Уберите адрес почты или ключ из запроса.")
-        query = re.sub(r"\b([A-Z_]+):\s+", r"\1:", query)
         r = await self._get("/search", query=query, format="json", resultType="core",
                             pageSize=max(1, min(int(limit), 50)))
         found = []
@@ -160,10 +153,6 @@ async def execute(store, source, user_ref, call, show, parent, model):
     read, written = {}, {}
     try:
         if name == "search_papers":
-            query = args["query"]
-            if (store.book.casefold() != "default" and len(store.book) > 4 and
-                    re.search(r"(?<!\w)" + re.escape(store.book) + r"(?!\w)", query, flags=re.I)):
-                raise QueryError("Уберите имя тетради из запроса.")
             result = await source.search_papers(**args)
         elif name == "open_paper":
             key = args["id"]
