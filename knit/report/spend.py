@@ -12,32 +12,60 @@ from decimal import Decimal
 from pathlib import Path
 
 
+def reservation(request_bytes, max_tokens):
+    # Upper estimate at the calibration rates, with room for message formatting.
+    return round((request_bytes+4096)*0.000087 + (max_tokens or 131072)*0.000174 + .10, 6)
+
+
 def summarize(paths):
-    stages = {}
-    latest, balance, unknown = 0, None, 0
+    stages, balances = {}, []
+    unknown = unstarted = 0
+    reserve = 0.0
     for path in sorted({p.resolve() for p in paths}):
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
             cols = {r[1] for r in db.execute("PRAGMA table_info(model_calls)")}
-            if "cost_rub" not in cols:
+            if not cols:
                 continue
-            fallback = "'t9-calibration'" if "calibration" in path.parts else "'dev'"
-            stage = f"coalesce(stage,{fallback})" if "stage" in cols else fallback
+            def col(name, default="NULL"):
+                return name if name in cols else default
+            price = col("cost_rub", col("cost"))
+            fallback = ("'t9-calibration'" if "calibration" in path.parts else
+                        f"CASE WHEN {col('caller')} IN ('chat','title','editor') THEN 'chat' ELSE 'dev' END")
+            stage = f"coalesce({col('stage')},{fallback})"
+            sent = f"({col('error')} IS NOT 'budget' OR coalesce({price},0)>0)"
             if "balance_rub" in cols:
-                row = db.execute("SELECT started_ms+elapsed_ms,balance_rub FROM model_calls "
-                                 "WHERE balance_rub IS NOT NULL ORDER BY 1 DESC LIMIT 1").fetchone()
-                if row and row[0] > latest:
-                    latest, balance = row
-            for key, count, cost, inp, out, missing in db.execute(
-                    f"SELECT {stage},count(*),sum(cost_rub),sum(input_tokens),sum(output_tokens),"
-                    "count(*)-count(cost_rub) FROM model_calls WHERE error IS NOT 'budget' GROUP BY 1"):
+                balances.extend(db.execute(f"""
+                    SELECT started_ms+elapsed_ms,balance_rub,coalesce({price},0)
+                    FROM model_calls WHERE balance_rub IS NOT NULL AND started_ms IS NOT NULL
+                """))
+            for key, count, cost, inp, out in db.execute(
+                    f"SELECT {stage},count(*),sum({price}),sum({col('input_tokens')}),"
+                    f"sum({col('output_tokens')}) FROM model_calls WHERE {sent} GROUP BY 1"):
                 group = stages.setdefault(key, dict(calls=0, cost_rub=0, input_tokens=0, output_tokens=0))
                 group["calls"] += count
                 group["cost_rub"] = round(group["cost_rub"] + (cost or 0), 6)
                 group["input_tokens"] += inp or 0
                 group["output_tokens"] += out or 0
-                unknown += missing
+            for error, started, size, maximum in db.execute(f"""
+                SELECT {col('error')}, {col('ttft_ms')} IS NOT NULL OR length({col('response')})>0,
+                       length(CAST({col('request')} AS BLOB)),{col('max_tokens')}
+                FROM model_calls WHERE {sent} AND {price} IS NULL
+            """):
+                if not started and error in ("AuthenticationError", "PermissionDeniedError", "ConnectionRefusedError",
+                                             "APIConnectionError", "OpenAIConnectionError", "HTTP_401", "HTTP_403"):
+                    unstarted += 1
+                    continue
+                unknown += 1
+                reserve += reservation(size or 0, maximum)
+    balances.sort()
+    latest, balance, _ = balances[-1] if balances else (0, None, None)
+    delta = None
+    if len(balances) > 1:
+        delta = round(balances[0][1] - balance - sum(r[2] for r in balances[1:]), 6)
     return dict(total_rub=round(sum(g["cost_rub"] for g in stages.values()), 6),
-                stages=stages, unpriced=unknown, balance_rub=balance,
+                stages=stages, unpriced=unknown, unstarted=unstarted, reserve_rub=round(reserve, 6),
+                balance_rub=balance, balance_difference_rub=delta,
                 balance_at=datetime.fromtimestamp(latest/1000, timezone.utc).isoformat() if latest else None,
                 updated_at=datetime.now(timezone.utc).isoformat())
 
@@ -72,9 +100,17 @@ def check():
         limit = Decimal(os.getenv("KNIT_BUDGET_RUB", "10000"))
     except ArithmeticError:
         raise BudgetReached("Проверьте KNIT_BUDGET_RUB, нужна сумма в рублях.") from None
-    total = Decimal(str(refresh()["total_rub"]))
+    try:
+        data = refresh()
+    except (sqlite3.Error, OSError) as exc:
+        raise BudgetReached("Нельзя проверить расход. Проверьте журналы в runs и повторите запрос.") from exc
+    total = Decimal(str(data["total_rub"])) + Decimal(str(data["reserve_rub"]))
     if not limit.is_finite() or total >= limit:
-        raise BudgetReached(f"Потрачено {total} ₽. Лимит {limit} ₽. Для продолжения повысьте KNIT_BUDGET_RUB.")
+        balance = data["balance_rub"]
+        last = f"{balance:.2f} ₽" if balance is not None else "нет данных"
+        raise BudgetReached(f"Потрачено {data['total_rub']:.2f} ₽, резерв {data['reserve_rub']:.2f} ₽. "
+                            f"Лимит {limit} ₽. Последний остаток — {last}. Повысьте KNIT_BUDGET_RUB "
+                            "и повторите запуск для продолжения с места остановки.")
     for threshold in (80, 50):
         if 100 * total >= threshold * limit:
             if (limit, threshold) not in _warned:
@@ -96,15 +132,28 @@ async def show_settings(store, session=None):
     import chainlit as cl
     from chainlit.input_widget import TextInput
 
-    data = refresh()
+    try:
+        data = refresh()
+    except (sqlite3.Error, OSError):
+        await cl.ChatSettings([TextInput(id="spend_error", label="Расходы", disabled=True,
+                                         initial="Не удалось обновить сводку")]).send()
+        return
     amounts = chat_costs(store, session)
     fields = [("chat", "Этот чат", amounts["chat"]),
               ("assistant", "Ответы ассистента", amounts["assistant"]),
               ("editor", "Правка отчёта", amounts["editor"])]
     if amounts["title"]:
         fields.append(("title", "Название чата", amounts["title"]))
-    fields.extend([("total", "Всего в этой копии Knit", data["total_rub"]),
+    fields.extend([("total", "Подтверждённый расход этой копии", data["total_rub"]),
+                   ("reserve", f"Резерв по вызовам без цены ({data['unpriced']})", data["reserve_rub"]),
                    ("balance", "Остаток по последнему ответу провайдера", data["balance_rub"])])
+    try:
+        limit = float(os.getenv("KNIT_BUDGET_RUB", "10000"))
+        total = data["total_rub"] + data["reserve_rub"]
+        if limit > 0 and total >= .5 * limit:
+            fields.append(("limit", f"Использовано {total/limit:.0%} лимита с резервом", limit))
+    except ValueError:
+        pass
     await cl.ChatSettings([
         TextInput(id="spend_" + key, label=label, disabled=True,
                   initial=f"{amount:.2f} ₽" if amount is not None else "Нет данных")
@@ -114,9 +163,14 @@ async def show_settings(store, session=None):
 
 def report(data):
     lines = ["# Расходы Knit", "", f"Снимок на {data['updated_at']}. По журналам этой копии — {data['total_rub']:.2f} ₽. "
-             f"Вызовов без цены — {data['unpriced']}.", ""]
+             "", f"Резерв по вызовам без цены ({data['unpriced']}) — {data['reserve_rub']:.2f} ₽. "
+             f"Без начала ответа и без резерва — {data['unstarted']}.", ""]
     if data["balance_rub"] is not None:
         lines += [f"Остаток по ответу провайдера на {data['balance_at']} — {data['balance_rub']:.2f} ₽.", ""]
+    if data["balance_difference_rub"] is not None:
+        lines += [f"Изменение остатка сверх списаний в ответах с балансом — {data['balance_difference_rub']:.2f} ₽. "
+                  "Справочно за интервал от первого до последнего известного остатка. "
+                  "Пополнения и другие клиенты влияют на разницу. Резерв автоматически не корректируется.", ""]
     lines += ["| Этап | Вызовы | Вход | Выход | ₽ |", "|---|---:|---:|---:|---:|"]
     for key, g in sorted(data["stages"].items()):
         lines.append(f"| {key} | {g['calls']} | {g['input_tokens']} | {g['output_tokens']} | {g['cost_rub']:.2f} |")

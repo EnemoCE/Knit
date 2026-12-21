@@ -90,7 +90,7 @@ async def resume(action):
 async def show_tool(name, args, result):
     if name == "search_papers":
         title = "Поиск: " + args.get("query", "")
-        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']}" for p in result)
+        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p['abstract_chars']} зн." for p in result)
                 if isinstance(result, list) else "")
     elif not result.get("ref"):
         title = "Не удалось открыть статью " + args.get("id", "")
@@ -98,6 +98,7 @@ async def show_tool(name, args, result):
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
         text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
+        text += f" · {result['text_chars']} зн."
     async with cl.Step(name=title, type="tool") as step:
         step.output = (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
@@ -112,6 +113,11 @@ async def on_message(message):
     question = local_question(message.content)
     try:
         client = model_client() if question is None else None
+        if client:
+            spend.check()
+    except spend.BudgetReached as exc:
+        await cl.Message(content=str(exc)).send()
+        return
     except RemoteDisabled as exc:
         await cl.Message(content=str(exc)).send()
         return

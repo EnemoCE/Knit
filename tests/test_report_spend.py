@@ -61,3 +61,56 @@ class Spending(unittest.TestCase):
             store.finish(1, "s1.1", "m", [], "", {"cost": 2}, 1, caller="reader")
             with self.assertRaisesRegex(spend.BudgetReached, "10.*KNIT_BUDGET_RUB"):
                 spend.check()
+
+    def test_paid_budget_legacy_and_interrupt(self):
+        with closing(Store()) as s:
+            s.finish(1, "s1.1", "m", [], "", {"cost": 3, "balance": 22}, 1, "budget")
+            s.finish(1, "s1.1", "m", [], "", {}, 1, "AuthenticationError")
+            s.finish(1, "s1.1", "m", [], "part", {}, 5, "timeout", ttft_ms=3)
+            self.assertEqual(s.db.execute("SELECT outcome FROM model_calls WHERE error='timeout'").fetchone()[0],
+                             "interrupted")
+            data = spend.refresh()
+            self.assertEqual((data["total_rub"], data["unstarted"], data["unpriced"]), (3, 1, 1))
+            self.assertGreater(data["reserve_rub"], 10)
+            with self.assertRaisesRegex(spend.BudgetReached, "22.00"):
+                spend.check()
+
+    def test_failed_refresh_does_not_lose_reply(self):
+        with closing(Store()) as s:
+            spend.refresh()
+            before = Path("runs/spend.json").read_bytes()
+            Path("runs/unrelated.sqlite").write_bytes(b"unfinished sqlite file")
+            ref = s.ask(s.new_session(), "q")
+            with self.assertLogs("knit.report.store", level="WARNING"):
+                s.finish(1, ref, "m", [], "a", {"cost": 1}, 10)
+            self.assertEqual(s.history(1)[-1][-1], "a")
+            self.assertEqual(before, Path("runs/spend.json").read_bytes())
+            with self.assertRaisesRegex(spend.BudgetReached, "журналы"):
+                spend.check()
+
+    def test_old_schema_and_parallel_refresh(self):
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        Path("runs").mkdir()
+        with closing(sqlite3.connect("runs/old.sqlite")) as db, db:
+            db.execute("CREATE TABLE model_calls(caller TEXT,cost REAL)")
+            db.execute("INSERT INTO model_calls VALUES ('chat',1.25)")
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(spend.refresh) for _ in range(2)]
+        for job in jobs:
+            self.assertEqual(job.result()["stages"]["chat"]["cost_rub"], 1.25)
+        self.assertEqual(json.loads(Path("runs/spend.json").read_text())["total_rub"], 1.25)
+
+    def test_cli_and_refuse_before_call(self):
+        import runpy
+        from contextlib import redirect_stdout
+        from knit.report import llm
+        with closing(Store()) as s:
+            s.finish(1, "s1.1", "m", [], "", {"cost": 12}, 10, caller="reader")
+        with patch.object(llm, "settings"), patch.object(llm, "load_env"), patch.object(llm, "_call") as call:
+            with self.assertRaises(spend.BudgetReached):
+                llm.chat([], model="m")
+            call.assert_not_called()
+            with patch("sys.argv", ["spend", "--md", "results/report/SPEND.md"]), redirect_stdout(io.StringIO()):
+                runpy.run_module("knit.report.spend", run_name="__main__")
+            self.assertIn("12.00 ₽", Path("results/report/SPEND.md").read_text())

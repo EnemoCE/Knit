@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Append-only chat journal. Addresses are local to a book."""
 import os
+import json
 import re
 import time
+import sqlite3
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,6 +40,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS chat_papers(
                 book TEXT, paper_id TEXT, url TEXT, title TEXT, full INTEGER, num INTEGER,
                 PRIMARY KEY(book,paper_id), UNIQUE(book,num));
+            CREATE TABLE IF NOT EXISTS paper_retries(
+                book TEXT, paper_id TEXT, metadata TEXT, PRIMARY KEY(book,paper_id));
             CREATE TABLE IF NOT EXISTS tool_calls(
                 book TEXT, user_ref TEXT, name TEXT, input TEXT, output TEXT,
                 elapsed_ms INTEGER, error TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -51,6 +56,8 @@ class Store:
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
         journal.migrate(self.db)
+        self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
+                        (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
     def close(self):
         self.memory.close()
@@ -148,17 +155,26 @@ class Store:
 
     def paper(self, key):
         row = self.db.execute("""
-            SELECT num,title,url,full FROM chat_papers WHERE book=? AND paper_id=?
-        """, (self.book, key)).fetchone()
+            SELECT num,title,url,full FROM chat_papers WHERE book=? AND (paper_id=? OR 'd'||num=?)
+        """, (self.book, key, key)).fetchone()
         if row:
             num, title, url, full = row
             ref = f"d{num}"
-            return dict(ref=ref, title=title, url=url, full=bool(full), text=self.source(ref)[0])
+            body = self.source(ref)[0]
+            return dict(ref=ref, title=title, url=url, full=bool(full), text=body, text_chars=len(body))
+
+    def retry_paper(self, key):
+        row = self.db.execute("""
+            SELECT metadata FROM paper_retries JOIN chat_papers USING(book,paper_id)
+            WHERE book=? AND (paper_id=? OR 'd'||num=?)
+        """, (self.book, key, key)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def save_paper(self, user_ref, paper):
         key = paper["id"]
         # Another task may have saved the same article while this one awaited HTTP.
-        if existing := self.paper(key):
+        existing = self.paper(key)
+        if existing and (existing["full"] or not paper["full"]):
             return existing
         name = "paper-" + key
         body = "\n".join(str(paper[k]) for k in ("title", "authors", "year", "journal",
@@ -166,7 +182,16 @@ class Store:
         version = self.memory.put(name, body)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if not self.paper(key):
+            previous = self.paper(key)
+            if previous and not previous["full"] and paper["full"]:
+                self.db.execute("UPDATE chat_documents SET version=? WHERE book=? AND num=?",
+                                (version, self.book, previous["ref"][1:]))
+                self.db.execute("UPDATE chat_papers SET full=1 WHERE book=? AND paper_id=?", (self.book, key))
+                self.db.execute("DELETE FROM paper_retries WHERE book=? AND paper_id=?", (self.book, key))
+            elif not previous:
+                if paper.get("warning"):
+                    self.db.execute("INSERT INTO paper_retries VALUES(?,?,?)",
+                                    (self.book, key, journal.pack(dict(paper, full=True))))
                 num = self.db.execute(
                     "SELECT coalesce(max(num),0)+1 FROM chat_documents WHERE book=?",
                     (self.book,)).fetchone()[0]
@@ -178,23 +203,27 @@ class Store:
 
     def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,
                *, caller="chat", ttft_ms=None, finish_reason=None, meta=None,
-               state_read=None, tools=None):
+               state_read=None, tools=None, visible_prefix=""):
         """Keep intermediate calls in the journal, only final answers in the transcript."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             ref = None
             if not error and caller == "chat" and finish_reason != "tool_calls":
-                ref = self._append(session, "assistant", reply)
+                ref = self._append(session, "assistant", visible_prefix + reply)
             if meta is None:
                 meta = journal.metadata(uuid4().hex, messages, temperature=None, max_tokens=None,
                                         started_ms=round(time.time()*1000) - elapsed_ms)
+            outcome = journal.outcome(error)
+            if outcome in ("timeout", "error") and not usage and (
+                    reply or ttft_ms is not None or error in ("cancelled", "KeyboardInterrupt")):
+                outcome = "interrupted"
             journal.insert(self.db, "model_calls", book=self.book, caller=caller, model=model,
                            request=journal.pack(messages), response=reply,
                            input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
                            reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                            cost_rub=usage.get("cost_rub", usage.get("cost")), elapsed_ms=elapsed_ms,
                            error=error, user_ref=user_ref, reply_ref=ref, ttft_ms=ttft_ms,
-                           finish_reason=finish_reason, kind=caller, outcome=journal.outcome(error),
+                           finish_reason=finish_reason, kind=caller, outcome=outcome,
                            state_read=journal.pack(state_read or {}),
                            state_written=journal.pack({"message": ref} if ref else {}),
                            stage=os.getenv("KNIT_STAGE", "dev"),
@@ -202,5 +231,8 @@ class Store:
                            balance_rub=usage.get("balance") if isinstance(usage.get("balance"), (int, float)) else None,
                            tools=journal.pack(tools or []), **meta)
         if self.track_spend:
-            spend.refresh()
+            try:
+                spend.refresh()
+            except (sqlite3.Error, OSError) as exc:
+                logging.getLogger(__name__).warning("Сводка расходов не обновлена (%s)", type(exc).__name__)
         return ref
