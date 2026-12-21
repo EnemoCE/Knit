@@ -98,3 +98,44 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(s.history(1), [(ref, "user", "вопрос")])
             self.assertEqual(s.db.execute("SELECT response,error FROM model_calls").fetchone(),
                              ("часть", "TimeoutError"))
+
+
+class LocalTest(unittest.TestCase):
+    def test_external_opt_in(self):
+        from unittest.mock import patch
+        from knit.report.chat import model_client
+        from knit.report.llm import _settings, LLMError, RemoteDisabled
+
+        env = dict(KNIT_API_KEY="test", KNIT_BASE="https://example.org/v1", KNIT_MODEL="test")
+        with patch("knit.report.llm.load_env"), patch.dict("os.environ", env, clear=True) as config:
+            with self.assertRaisesRegex(RemoteDisabled, "KNIT_ALLOW_REMOTE"):
+                model_client()
+            config["KNIT_ALLOW_REMOTE"] = "0"
+            with self.assertRaises(RemoteDisabled):
+                _settings()
+            config["KNIT_ALLOW_REMOTE"] = "1"
+            self.assertEqual(_settings(), ("https://example.org/v1", "test"))
+            config["KNIT_BASE"] = "http://example.org/v1"
+            with self.assertRaises(LLMError):
+                _settings()
+            config["KNIT_BASE"] = "http://127.0.0.1:8080/v1"
+            config.pop("KNIT_ALLOW_REMOTE")
+            self.assertEqual(_settings()[0], config["KNIT_BASE"])
+
+    def test_local_search_does_not_leak_into_next_model_request(self):
+        from knit.report.chat import local_question, notebook_answer, request
+
+        with closing(Store(":memory:")) as s:
+            n = s.new_session()
+            cmd = "/тетрадь кодовое слово"
+            s.ask(n, cmd, [("secret.md", "Начало\nКодовое слово — абрикос.")])
+            text = notebook_answer(s, local_question(cmd))
+            self.assertIn("found", text)
+            self.assertIn("secret.md@1", text)
+            self.assertIn("строка 2", text)
+            self.assertIn("абрикос", text)
+            self.assertEqual(s.local_reply(n, text), "s1.2")
+            self.assertIn("insufficient_evidence", notebook_answer(s, "Пингвины"))
+            self.assertEqual(s.db.execute("SELECT count(*) FROM model_calls").fetchone()[0], 0)
+            s.ask(n, "Привет")
+            self.assertEqual(request(s, n)[1:], [{"role": "user", "content": "Привет"}])

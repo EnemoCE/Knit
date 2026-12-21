@@ -13,7 +13,8 @@ from chainlit.config import config
 if __package__ != "knit.report":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from knit.report.chat import answer, model_client
+from knit.report.chat import answer, local_question, model_client, notebook_answer
+from knit.report.llm import RemoteDisabled
 from knit.report.store import Store
 
 config.features.edit_message = False
@@ -51,6 +52,7 @@ async def start():
         hint = "Напишите первое сообщение, чтобы начать новую сессию."
         if actions:
             hint += " Или продолжите одну из предыдущих."
+        hint += "\n\nПоиск по материалам без модели — `/тетрадь вопрос`."
         menu = cl.Message(content=f"**{store.book}** · {hint}", actions=actions)
         cl.user_session.set("menu", menu)
         await menu.send()
@@ -85,8 +87,12 @@ async def on_message(message):
     except (ValueError, OSError):
         await cl.Message(content="Прикрепите непустой файл .txt или .md в UTF-8.").send()
         return
+    question = local_question(message.content)
     try:
-        client = model_client()
+        client = model_client() if question is None else None
+    except RemoteDisabled as exc:
+        await cl.Message(content=str(exc)).send()
+        return
     except (KeyError, RuntimeError, ValueError):
         await cl.Message(content="Проверьте KNIT_BASE, KNIT_API_KEY и KNIT_MODEL в .env.").send()
         return
@@ -100,6 +106,11 @@ async def on_message(message):
             ref = store.ask(session, message.content, files)
             message.content += label(ref, store.materials(ref))
             await message.update()
+            if question is not None:
+                text = notebook_answer(store, question)
+                address = store.local_reply(session, text)
+                await cl.Message(content=text + label(address)).send()
+                return
             reply = cl.Message(content="")
             address, error = await answer(store, session, ref, client, reply.stream_token)
             if error:

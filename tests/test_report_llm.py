@@ -11,7 +11,8 @@ from urllib.error import HTTPError
 
 from knit.report import llm
 
-ENV = {"KNIT_BASE": "https://example.test/v1", "KNIT_API_KEY": "k", "KNIT_MODEL": "m"}
+ENV = {"KNIT_BASE": "https://example.test/v1", "KNIT_API_KEY": "k", "KNIT_MODEL": "m",
+       "KNIT_ALLOW_REMOTE": "1"}
 
 
 def fake(payload, seen):

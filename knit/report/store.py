@@ -89,6 +89,11 @@ class Store:
             WHERE book=? AND message=? ORDER BY num
         """, (self.book, ref)).fetchall()
 
+    def local_reply(self, session, text):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            return self._append(session, "assistant", text)
+
     def source(self, ref):
         """Return (original text, [(address, role, text), ...]) for the editor."""
         if re.fullmatch(r"d[1-9][0-9]*", ref):
