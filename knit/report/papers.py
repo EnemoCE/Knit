@@ -2,7 +2,9 @@
 """Literature sources, independent of the model and UI."""
 import asyncio
 import html
-import json
+from uuid import uuid4
+
+from . import journal
 import re
 import time
 from xml.etree import ElementTree
@@ -107,3 +109,45 @@ class CardPapers:
 
     async def open_paper(self, id):
         return self.papers[id].copy()
+
+
+async def execute(store, source, user_ref, call, show, parent, model):
+    name, args = call["name"], call["args"]
+    started = time.monotonic()
+    started_ms = round(time.time()*1000)
+    error = None
+    read, written = {}, {}
+    try:
+        if name == "search_papers":
+            query = args["query"]
+            if store.book != "default" and store.book.casefold() in query.casefold().split():
+                raise ValueError("Уберите имя тетради из запроса")
+            result = await source.search_papers(**args)
+        elif name == "open_paper":
+            key = args["id"]
+            result = store.paper(key)
+            if result is None:
+                paper = await source.open_paper(key)
+                result = store.save_paper(user_ref, paper)
+                written = {"material": result["ref"], "source": key, "url": paper["url"]}
+                if paper.get("warning"):
+                    error = result["warning"] = paper["warning"]
+            else:
+                read = {"sources": [result["ref"]]}
+        else:
+            raise ValueError("Неизвестный инструмент")
+    except Exception as exc:
+        error = type(exc).__name__
+        result = {"error": error, "message": "Проверьте запрос и id из выдачи или повторите поиск."}
+    elapsed = round((time.monotonic() - started) * 1000)
+    output = journal.pack(result)
+    info = dict(parent, parent_id=parent["span_id"], span_id=uuid4().hex, started_ms=started_ms)
+    with store.db:
+        journal.insert(store.db, "tool_calls", book=store.book, user_ref=user_ref, name=name,
+                       input=journal.pack(args), output=output, elapsed_ms=elapsed, error=error,
+                       model=model, kind="tool", state_read=journal.pack(read), cost_rub=0,
+                       state_written=journal.pack(written), outcome="tool_error" if error else "ok",
+                       **info)
+    if show:
+        await show(name, args, result)
+    return dict(role="tool", tool_call_id=call["id"], content=output)
