@@ -148,6 +148,8 @@ async def catchup(versions, base, client_factory=None):
 
 
 def _duration(ms):
+    if not ms:
+        return "0 с"
     if hasattr(render, "duration"):
         return render.duration(ms)
     return f"{(ms or 0) / 1000:.1f} с".replace(".", ",")
@@ -180,7 +182,10 @@ def panel(versions, pages, current):
             label = escape(title or f"Чат {session}")
             body.append(f'<a href="{escape(url)}" target="_blank" rel="noopener">'
                         f'{label} · ответ {index} ↗</a>')
-        body.append(f'<div class="history-actions"><a href="/report/{path}/{n}">Открыть</a>')
+        # Opening the current report resumes live updates. Fixed version URLs
+        # remain available for the older snapshots and the standalone export.
+        target = f"/report/{path}" if n == base else f"/report/{path}/{n}"
+        body.append(f'<div class="history-actions"><a href="{target}">Открыть</a>')
         if n > 1:
             body.append(f'<button data-compare="{n-1},{n}">Что изменилось</button>')
         if n < base:

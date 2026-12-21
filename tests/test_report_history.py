@@ -74,6 +74,33 @@ class HistoryTests(unittest.TestCase):
         added = v.save(Report("Обзор", (Section("Новый", "Текст"),)), "new", "", [])
         self.assertEqual(added.report.sections[0].id, "sec-6")
 
+    def test_branching_rollbacks_never_lose_or_double_count_answers(self):
+        v, store = self.versions, self.store
+        history.restore(v, 2, base=5)
+        pair = [store.ask(1, "Новый вопрос"), store.local_reply(1, "Новый ответ")]
+        v.save(Report("Новая ветка", (Section("Тема", "Новый ответ"),)), "branch", "Дополнение", pair)
+        self.assertEqual(history.unanswered(v), self.refs[4:])
+        for target, missing in ((5, pair), (6, self.refs[4:] + pair), (7, self.refs[4:]), (5, pair)):
+            previous = v.get(target)
+            result = history.restore(v, target, base=v.get().number)
+            self.assertEqual(result.report, previous.report)
+            self.assertEqual(result.fragments, previous.fragments)
+            self.assertEqual(history.unanswered(v), missing)
+            self.assertEqual(list(report_queue.pending(store)), [])
+
+    def test_open_latest_resumes_live_updates_fixed_snapshots_do_not(self):
+        history.restore(self.versions, 2, base=5)
+        c = self.client()
+        for suffix in ("", "?panel=1"):
+            older = c.get("/report/local/2" + suffix).text
+            self.assertIn('data-version="2" data-live="0"', older)
+            self.assertIn('href="/report/local">Открыть</a>', older)
+            self.assertIn('href="/report/local/5">Открыть</a>', older)
+            self.assertIn(" · 0 с · 0,00 ₽", older)
+            current = c.get("/report/local" + suffix).text
+            self.assertIn('data-version="6" data-live="1"', current)
+            self.assertIn('data-version="6" data-live="0"', c.get("/report/local/6" + suffix).text)
+
     def test_only_undecided_findings_removed_and_source_of_decision_retained(self):
         s = self.store
         claims.setup(s)
