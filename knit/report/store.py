@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 
 from knit.memory import Memory
@@ -19,6 +20,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS chat_sessions(
                 book TEXT, session INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(book, session));
+            CREATE TABLE IF NOT EXISTS chat_threads(
+                book TEXT, session INTEGER, id TEXT NOT NULL, title TEXT,
+                manual INTEGER DEFAULT 0, PRIMARY KEY(book,session), UNIQUE(book,id));
+            CREATE TABLE IF NOT EXISTS chat_replacements(
+                book TEXT, old_ref TEXT, new_ref TEXT, user_ref TEXT,
+                PRIMARY KEY(book,old_ref), UNIQUE(book,new_ref));
             CREATE TABLE IF NOT EXISTS chat_messages(
                 book TEXT, session INTEGER, num INTEGER, role TEXT, text TEXT,
                 ref TEXT GENERATED ALWAYS AS ('s' || session || '.' || num),
@@ -46,7 +53,31 @@ class Store:
             "SELECT session FROM chat_sessions WHERE book=? ORDER BY session DESC",
             (self.book,))]
 
-    def new_session(self):
+    def threads(self):
+        # Also expose chats created before Chainlit thread IDs were recorded.
+        with self.db:
+            self.db.execute("""
+                INSERT OR IGNORE INTO chat_threads(book,session,id)
+                SELECT book,session,lower(hex(randomblob(16))) FROM chat_sessions s
+                WHERE book=? AND NOT EXISTS (SELECT 1 FROM chat_threads t
+                    WHERE t.book=s.book AND t.session=s.session)
+            """, (self.book,))
+        return self.db.execute("""
+            SELECT id, session, COALESCE(title,'Новый чат'), created
+            FROM chat_sessions JOIN chat_threads USING(book,session)
+            WHERE book=? ORDER BY session DESC
+        """, (self.book,)).fetchall()
+
+    def rename(self, thread_id, title, *, manual=True):
+        if not title.strip():
+            raise ValueError("Нужно название чата")
+        with self.db:
+            return self.db.execute("""
+                UPDATE chat_threads SET title=?, manual=?
+                WHERE book=? AND id=? AND (manual=0 OR ?)
+            """, (title.strip(), manual, self.book, thread_id, manual)).rowcount == 1
+
+    def new_session(self, thread_id=None):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             number = self.db.execute(
@@ -54,11 +85,15 @@ class Store:
                 (self.book,)).fetchone()[0]
             self.db.execute("INSERT INTO chat_sessions(book,session) VALUES(?,?)",
                             (self.book, number))
+            self.db.execute("INSERT INTO chat_threads(book,session,id) VALUES(?,?,?)",
+                            (self.book, number, thread_id or str(uuid.uuid4())))
             return number
 
     def history(self, session):
         return self.db.execute(
-            "SELECT ref,role,text FROM chat_messages WHERE book=? AND session=? ORDER BY num",
+            """SELECT ref,role,text FROM chat_messages m WHERE book=? AND session=?
+               AND NOT EXISTS(SELECT 1 FROM chat_replacements r
+                   WHERE r.book=m.book AND r.old_ref=m.ref) ORDER BY num""",
             (self.book, session)).fetchall()
 
     def _append(self, session, role, text):
@@ -123,25 +158,47 @@ class Store:
         if not row:
             raise ValueError(f"Источник {ref} не существует")
         session, num, role, text = row
-        start = num if role == "user" else num - 1
-        exchange = self.db.execute("""
-            SELECT ref,role,text FROM chat_messages WHERE book=? AND session=?
-            AND ((num=? AND role='user') OR (num=? AND role='assistant')) ORDER BY num
-        """, (self.book, session, start, start + 1)).fetchall()
+        # Multiple answers may point back to the same user message. A link to
+        # an old answer must preserve the original text, including for hashes.
+        if role == "user":
+            exchange = [(ref, role, text)]
+            for address, kind, value in self.history(session):
+                if int(address.split(".")[1]) > num:
+                    if kind == "assistant":
+                        exchange.append((address, kind, value))
+                    break
+        else:
+            exchange = self.db.execute("""
+                SELECT ref,role,text FROM chat_messages WHERE book=? AND session=?
+                AND role='user' AND num<? ORDER BY num DESC LIMIT 1
+            """, (self.book, session, num)).fetchall()
+            replaced = self.db.execute(
+                "SELECT 1 FROM chat_replacements WHERE book=? AND old_ref=?",
+                (self.book, ref)).fetchone()
+            exchange.append((ref, "assistant (заменён)" if replaced else role, text))
         return text if body is None else body, exchange
 
-    def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None):
+    def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,
+               *, replace_ref=None, caller="chat"):
         """Commit a complete answer and its accounting together, or just a failed call."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             ref = None
-            if not error:
+            if not error and caller == "chat":
+                if replace_ref:
+                    last = self.history(session)[-2:]
+                    if [(r, kind) for r, kind, _ in last] != [
+                            (user_ref, "user"), (replace_ref, "assistant")]:
+                        raise ValueError("Заменить можно только последний ответ")
                 ref = self._append(session, "assistant", reply)
+                if replace_ref:
+                    self.db.execute("INSERT INTO chat_replacements VALUES(?,?,?,?)",
+                                    (self.book, replace_ref, ref, user_ref))
             self.db.execute("""
                 INSERT INTO model_calls(book,caller,model,request,response,input_tokens,
                     output_tokens,reasoning_tokens,cost_rub,elapsed_ms,error,user_ref,reply_ref)
-                VALUES(?,'chat',?,?,?,?,?,?,?,?,?,?,?)
-            """, (self.book, model, json.dumps(messages, ensure_ascii=False), reply,
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (self.book, caller, model, json.dumps(messages, ensure_ascii=False), reply,
                   usage.get("prompt_tokens"), usage.get("completion_tokens"),
                   (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                   usage.get("cost"), elapsed_ms, error, user_ref, ref))

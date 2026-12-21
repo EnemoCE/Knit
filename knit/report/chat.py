@@ -50,10 +50,12 @@ def notebook_answer(store, question):
     return "\n\n".join(lines)
 
 
-def request(store, session):
+def request(store, session, *, replace_ref=None):
     messages = [{"role": "system", "content": PROMPT}]
     local = False
     for ref, role, text in store.history(session):
+        if ref == replace_ref:
+            continue
         if role == "user":
             local = local_question(text) is not None
         if local:  # Neither local queries nor their files/results go to the provider.
@@ -65,8 +67,8 @@ def request(store, session):
     return messages
 
 
-async def answer(store, session, user_ref, client, emit):
-    messages = request(store, session)
+async def answer(store, session, user_ref, client, emit, *, replace_ref=None):
+    messages = request(store, session, replace_ref=replace_ref)
     model = client.model_name
     started = time.monotonic()
     reply, usage, error, finish = "", {}, None, None
@@ -89,5 +91,6 @@ async def answer(store, session, user_ref, client, emit):
         error = type(exc).__name__
     finally:
         elapsed = round((time.monotonic() - started) * 1000)
-        ref = store.finish(session, user_ref, model, messages, reply, usage, elapsed, error)
+        ref = store.finish(session, user_ref, model, messages, reply, usage, elapsed, error,
+                           replace_ref=replace_ref)
     return ref, error
