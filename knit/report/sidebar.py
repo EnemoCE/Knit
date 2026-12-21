@@ -82,6 +82,10 @@ def thread(row):
 
 
 def tool_content(name, args, result, model=None):
+    if name == "note":
+        if result.get("error"):
+            return "Заметка не сохранена", result["message"]
+        return "Сохранено в памяти", "Идея пользователя" if result["kind"] == "idea" else "Наблюдение пользователя"
     if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
         if name == "search":
@@ -149,7 +153,7 @@ class History(BaseDataLayer):
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page')
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page','note')
                         ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
                     group = None

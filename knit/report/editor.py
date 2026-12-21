@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal, spend
+from . import claims, journal, spend
 from .markup import ADDRESS, escape_source, parse
 from .bibliography import heading
 from .versions import Report, Section, Versions
@@ -50,6 +50,7 @@ def inputs(store, report, triggers, threshold, preview=2000):
                     excerpt = body[:preview]+"…"
             blocks.append(f"[d{num}] {escape_source(heading(meta))} (≈ {size(body)} токенов)\n"
                           + escape_source(excerpt))
+    blocks.extend(claims.editor_notes(store, triggers))
     rendered = report.render()
     visible = {s.id for s in report.sections}
     if size(rendered) > threshold:
