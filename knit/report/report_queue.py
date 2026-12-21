@@ -3,11 +3,11 @@
 import asyncio
 import json
 import logging
-from contextlib import closing
+from contextlib import closing, nullcontext
 from uuid import uuid4
 from weakref import WeakValueDictionary, ref as weakref
 
-from . import reports
+from . import accounts, reports
 from .chat import local_question, model_client
 from .editor import edit, setup
 from .store import Store
@@ -103,19 +103,23 @@ async def drain(store, client_factory=model_client, *, retry=False):
             failed = failures(store, rows)
             skipped = {ref for refs,(count,_,_) in failed.items() if count>=2 for ref in refs[1::2]}
             # All unseen pairs of a newly attached chat go into one editor update.
+            # A confirmed binding includes even old, twice-failed answers. Consume
+            # this exception after success or a second failure, never on a new reply.
+            attached = None
             catchup = []
             for session, through in store.db.execute(
                     "SELECT session,through FROM report_catchups WHERE report_id=? ORDER BY rowid",
                     (store.report_id,)):
-                catchup = [r for r in rows if r[0]<=through and r[1][1].startswith(f"s{session}.")
-                           and r[1][1] not in skipped]
+                catchup = [r for r in rows if r[0]<=through and r[1][1].startswith(f"s{session}.")]
                 if catchup:
                     break
-            if retry and failed:
+            if catchup:
+                attached = (store.report_id,session,through)
+                triggers = [ref for _,pair,_ in catchup for ref in pair]
+                retry = False
+            elif retry and failed:
                 triggers = list(max(failed, key=lambda group: failed[group][0]))
                 retry = False
-            elif catchup:
-                triggers = [ref for _,pair,_ in catchup for ref in pair]
             else:
                 rows = [row for row in rows if row[1][1] not in skipped]
                 if not rows:
@@ -134,21 +138,34 @@ async def drain(store, client_factory=model_client, *, retry=False):
                 if not previous or failures(store, rows).get(tuple(triggers), (0,))[0] <= previous[0]:
                     raise
                 # A second failure is visible for explicit retry. Continue with later replies.
+            if attached:
+                with store.db:
+                    store.db.execute("DELETE FROM report_catchups WHERE report_id=? AND session=? AND through=?",
+                                     attached)
 
 
 def schedule(store, *, retry=False):
     if not store.report_id or not preferences(store)["enabled"]:
         return
 
-    async def work(book,report_id):
+    async def work(book,path,report_id):
         try:
-            with closing(Store(book=book)) as background:
+            # Keep account revocation checks while pinning explicit local journals.
+            if accounts.enabled():
+                connection = closing(Store(book=book))
+            elif isinstance(path,str):
+                connection = closing(Store(path,book))
+            else:
+                connection = nullcontext(store)
+            with connection as background:
+                if lock_key(background,report_id)[0] != path:
+                    raise PermissionError("Тетрадь изменилась")
                 reports.select(background,report_id)
                 from .model_options import choice
                 await drain(background, lambda: model_client(choice(background).editor), retry=retry)
         except Exception as exc:
             logging.getLogger(__name__).warning("Отчёт не обновлён (%s)", type(exc).__name__)
 
-    task = asyncio.create_task(work(store.book,store.report_id))
+    task = asyncio.create_task(work(store.book,*lock_key(store)))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
