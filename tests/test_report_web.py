@@ -14,6 +14,18 @@ from knit.report.versions import Report, Versions, Section
 
 
 class ReportPage(unittest.TestCase):
+    def test_wishes_scopes_and_clearing(self):
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        with closing(Store()) as s:
+            web.wishes.save(s,"Общее", general=True)
+            self.client.post("/knit/wishes",headers=headers,content="Только тут")
+            self.assertEqual(self.client.get("/knit/status").json()["wishes"],"Только тут")
+            with closing(Store(book="other")) as other:
+                self.assertEqual(web.wishes.combined(other),"Ко всем отчётам: Общее")
+            self.client.post("/knit/wishes",headers=headers,content="")
+            self.assertEqual(web.wishes.read(s),"")
+            self.assertEqual(web.wishes.read(s,general=True),"Общее")
+
     def test_manual_report_controls(self):
         headers = {"origin":"http://localhost", "x-knit":"1"}
         state = self.client.get("/knit/status").json()["rebuild"]
