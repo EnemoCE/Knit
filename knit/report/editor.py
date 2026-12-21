@@ -8,8 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal, spend
-from .markup import ADDRESS, escape_source, parse
+from . import claims, findings, journal, spend, report_size
+from .markup import ADDRESS, canonical_body, escape_source, parse
 from .bibliography import heading
 from .versions import Report, Section, Versions
 
@@ -50,6 +50,7 @@ def inputs(store, report, triggers, threshold, preview=2000):
                     excerpt = body[:preview]+"…"
             blocks.append(f"[d{num}] {escape_source(heading(meta))} (≈ {size(body)} токенов)\n"
                           + escape_source(excerpt))
+    blocks.extend(claims.editor_notes(store, triggers))
     rendered = report.render()
     visible = {s.id for s in report.sections}
     if size(rendered) > threshold:
@@ -71,6 +72,10 @@ def inputs(store, report, triggers, threshold, preview=2000):
                 body = f"[{size(s.body)} токенов, начало] " + re.sub(r"<[^>]+>", "", s.body)[:160]
             parts.append(f"## [{s.id}] {s.title}\n{body}")
         rendered = "\n\n".join(parts)
+    current = report_size.measure(report, report_size.conversation(store.db, store.book, triggers=triggers))
+    if not report.sections:
+        current = report_size.Size(current.chat, 0, 0)
+    blocks.append(current.instruction())
     messages = [dict(role="system", content=PROMPT),
                 dict(role="user", content=rendered + "\n\n# Новый обмен\n" + "\n\n".join(blocks))]
     return messages, visible, sorted(refs)
@@ -162,7 +167,12 @@ class Draft:
         if not section.body:
             raise ValueError("Пустой раздел")
         Report(self.title, (section,))
-        parse(section.body, self.versions.source)
+        if not replay and key == "new" and findings.is_findings(section.title) and not findings.options(self.versions.store)[0]:
+            return dict(skipped="Раздел выключен в настройках.")
+        if not replay:
+            findings.validate(section, self.versions.store)
+        body, fragments = canonical_body(section.body, self.versions.source)
+        section = replace(section, body=body)
         validate_tables(section.body)
         if not replay:
             validate_text(section.title, self.versions.source)
@@ -178,6 +188,7 @@ class Draft:
             self.last_new = key
         else:
             self.sections[pos] = section
+        self.quote_matches = [dict(method=f.match, sha256=f.quote_checksum) for f in fragments if f.match != "source"]
         return dict(written=key)
 
     def call(self, store, ref, call, parent, model):
@@ -188,7 +199,7 @@ class Draft:
         try:
             result = self.apply(name, args)
             self.pending.discard(target)
-            if name == "write_section":
+            if "written" in result:
                 self.pending.discard((name,result["written"]))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             error = str(exc)
@@ -204,7 +215,8 @@ class Draft:
                            elapsed_ms=time.time_ns()//1_000_000-started, cost_rub=0,
                            outcome=("rejected" if target in self.pending else "error") if error else "ok",
                            state_read=journal.pack({"source": args.get("ref"), "section": args.get("id")}),
-                           state_written=journal.pack({k:v for k,v in result.items() if k in ("written","deleted") or (name == "set_title" and k == "title")}),
+                           state_written=journal.pack({**{k:v for k,v in result.items() if k in ("written","deleted") or (name == "set_title" and k == "title")},
+                                                       **({"quotes": self.quote_matches} if "written" in result and self.quote_matches else {})}),
                            **meta)
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
@@ -290,7 +302,8 @@ def restore(store, draft, operation, base):
 
 
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
-               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes=""):
+               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes="",
+               before_request=None, network_retries=1):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -320,6 +333,9 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         base = previous.number if previous else 0
         original = previous if repeat_base is None else (versions.get(repeat_base) if repeat_base else None)
         report = original.report if original else Report(title, ())
+        include_findings, count_limit = findings.options(store)
+        if not include_findings:
+            report = Report(report.title, tuple(s for s in report.sections if not findings.is_findings(s.title)))
         messages, visible, sources = inputs(store, report, triggers, threshold, preview)
         from . import fact_options, ledger
         notices = []
@@ -327,9 +343,10 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
             notices = ledger.changes(store, base)
             if notices:
                 messages[1]["content"] = escape_source("\n".join(notices)) + "\n\n" + messages[1]["content"]
-        if wishes.strip():
-            messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(wishes)
-                                      + "\n\n" + messages[1]["content"])
+        limit = prompt("findings").format(count=count_limit if include_findings else 0)
+        preferences = "\n".join(filter(None, (wishes.strip(), limit)))
+        messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(preferences)
+                                  + "\n\n" + messages[1]["content"])
         draft = Draft(versions, report, visible)
         resumed_from = None
         if resume:
@@ -346,7 +363,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
-                         history_messages=len(triggers), chat_span=origin)
+                         history_messages=len(triggers), chat_span=origin,
+                         initial_title=report.title, include_findings=include_findings)
             if notices:
                 state["facts"] = notices
             if wishes:
@@ -355,6 +373,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                 state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
             if resumed_from:
                 state["resumed_from"] = resumed_from
+            if before_request is not None:
+                before_request(messages, {"tools": TOOLS})
             remaining = seconds - (time.monotonic() - start)
             try:
                 text, calls, model = await asyncio.wait_for(
@@ -363,7 +383,7 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
             except RuntimeError as exc:
                 if (str(exc) not in {"APITimeoutError","APIConnectionError","ReadTimeout",
                                      "OpenAIConnectionError","TimeoutError","ConnectError"}
-                        or retries >= 1 or count == steps or time.monotonic()-start+2 >= seconds):
+                        or retries >= network_retries or count == steps or time.monotonic()-start+2 >= seconds):
                     raise
                 retries += 1
                 await asyncio.sleep(2)

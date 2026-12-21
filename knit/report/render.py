@@ -33,18 +33,18 @@ CITATION_JS = """
     }
     const link = event.target.closest('a[href^="#"]');
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    // Open ancestors before native anchor navigation, even on a repeated click.
-    reveal(document.getElementById(link.hash.slice(1)));
-    report.querySelectorAll(".highlight").forEach(row => row.classList.remove("highlight"));
-    if (!link.dataset.quote) return;
-    const row = report.querySelector("#" + link.dataset.quote);
-    if (!row) return;
-    reveal(row);
-    row.classList.add("highlight");
-    requestAnimationFrame(() => row.scrollIntoView({block: "nearest"}));
+    // The native hash targets an individual quote, including on reload and Back.
+    // Open all ancestors synchronously, then centre it after native navigation.
+    const target = document.getElementById(link.hash.slice(1));
+    reveal(target);
+    if (target) requestAnimationFrame(() => target.scrollIntoView({block:"center"}));
   });
 
-  const openHash = () => reveal(document.getElementById(location.hash.slice(1)));
+  function openHash() {
+    const target = document.getElementById(location.hash.slice(1));
+    reveal(target);
+    if (target?.closest(".knit-report")) target.scrollIntoView({block:"center"});
+  }
   window.addEventListener("hashchange", openHash);
   openHash();
 
@@ -64,7 +64,7 @@ CITATION_JS = """
 """
 
 
-def _link_attrs(href, citations):
+def _link_attrs(href, citations, chat_link):
     if href not in citations.links:
         url = http_url(href)
         return {"href": url, "target": "_blank", "rel": "noopener noreferrer"} if url else {}
@@ -73,8 +73,12 @@ def _link_attrs(href, citations):
     if item.ref.startswith("s"):
         attrs.update({"title": "сообщение в чате", "aria-label": "Сообщение в чате",
                       "data-anchor": item.anchor()})
+        path = chat_link(item.ref) if chat_link else None
+        if path and path.startswith("/") and not path.startswith("//") and "#knit-" in path:
+            attrs.update(href=f"{path}~{item.anchor()}", target="_blank", rel="noopener noreferrer")
     elif quote:
         attrs["data-quote"] = f"quote-{quote}"
+        attrs["href"] = f"#quote-{quote}"
     return attrs
 
 
@@ -99,7 +103,7 @@ def _render(version, source, demo, chat_link=None):
         for block in tokens:
             for token in block.children or ():
                 if token.type == "link_open":
-                    token.attrs = _link_attrs(token.attrGet("href"), citations)
+                    token.attrs = _link_attrs(token.attrGet("href"), citations, chat_link)
         parts.append(f'<section id="{escape(section.id)}"><details class="chapter" open>'
                      f'<summary><h2>{escape(citations.text(section.title))}</h2></summary>')
         # Only a real top-level heading starts the final disclosure. A sample in
@@ -132,8 +136,8 @@ def _sources(citations, chat_link):
             before, title, url, after = citations.paper(ref)
             link = (f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
                     f'{escape(title)}</a>') if url else escape(title)
-            parts.append(f'<li id="paper-{n}" tabindex="-1"><strong>[{n}]</strong> '
-                         f'{escape(before)}{link}{escape(after)}')
+            parts.append(f'<li><div id="paper-{n}" tabindex="-1"><strong>[{n}]</strong> '
+                         f'{escape(before)}{link}{escape(after)}</div>')
             if quotes := citations.quotes.get(ref):
                 parts.append(f'<details><summary>Цитируемые места ({len(quotes)})</summary>')
                 for i, quote in quotes:
@@ -255,7 +259,7 @@ nav [aria-current] b,#sources strong{color:#5045ca}
 #sources summary,.more summary{cursor:pointer;color:#5045ca;font-weight:600;margin-top:.4em}
 #sources details p{padding:.5em 1em;margin:.4em 0;border-left:3px solid #c6c1ff}
 #sources :target,.citation:target{background:#f2f1ff;outline:4px solid #f2f1ff}
-#sources .highlight{background:#fff5cb;border-color:#e0ac30}
+#sources details p:target{background:#fff5cb;outline:none;border-color:#e0ac30;scroll-margin:2em}
 @media screen and (max-width:850px){
  .layout{display:block;padding:28px 0}
  nav{margin-top:2em;position:static;max-height:none}
@@ -289,7 +293,7 @@ nav [aria-current] b,#sources strong{color:#5045ca}
  #sources{margin-top:16pt;break-inside:avoid}
  #sources li{padding:.45em 0}
  details::details-content{content-visibility:visible}
- #sources :target,#sources .highlight,.citation:target{background:none;outline:none}
+ #sources :target,#sources details p:target,.citation:target{background:none;outline:none}
  p{orphans:3;widows:3}
 }
 """

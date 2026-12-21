@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, replace
 
-from .markup import ADDRESS, TAG, Citations, Fragment, parse
+from .markup import ADDRESS, TAG, Citations, Fragment, canonical_body, parse
 
 
 @dataclass(frozen=True)
@@ -71,6 +71,7 @@ class Version:
 
 class Versions:
     def __init__(self, store):
+        self.store = store
         self.db, self.book, self.source = store.db, store.book, store.source
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS report_versions(
@@ -173,8 +174,9 @@ class Versions:
                     available.remove(section.id)
                 else:
                     raise ValueError(f"Неизвестный или повторный раздел {section.id}")
-                sections.append(section)
-                fragments.extend(parse(section.body, self.source)[1])
+                body, matched = canonical_body(section.body, self.source)
+                sections.append(replace(section, body=body))
+                fragments.extend(matched)
             snapshot = Report(report.title, tuple(sections))
             number += 1
             self.db.execute("""
@@ -187,4 +189,7 @@ class Versions:
                 VALUES(?,?,?,?,?,?,?,?)
             """, ((self.book, number, i, f.ref, f.offset, f.length, f.text, f.checksum)
                   for i, f in enumerate(fragments)))
-            return self.get(number)
+            from .findings import publish
+            version = self.get(number)
+            publish(self.store, version)
+            return version

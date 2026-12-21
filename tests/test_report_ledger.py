@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from knit.report import facts_run, facts_view, ledger
 from knit.report.store import Store
@@ -37,6 +38,68 @@ class Ledger(unittest.IsolatedAsyncioTestCase):
         self.v = self.versions.save(self.report, "one", "Первая версия", self.refs)
         self.args = dict(subject="торможение", key="снижение", value="41 %",
                          ref="d1", quote="самостимуляцию на 41 %")
+
+    def test_quote_alignment_requires_one_paragraph(self):
+        s = self.store
+        typo = "Сначала участникам предложили провести исследование на 58 примерах."
+        body = 'Вступление.\nОбъём **выборки** — 42 «записи».\n' + typo
+        s.ask(1, "Цитаты", [("Текст", body), ("Повтор", "Одна фраза.\nОдна фраза.")])
+        self.assertEqual(ledger.locate(s, "d2", 'объем выборки - 42 "записи"'), ("Текст",1,2))
+        self.assertEqual(ledger.locate(s, "d2", typo.replace("исследование","иследование")), ("Текст",1,3))
+        with self.assertRaisesRegex(ValueError, "внутри одного"):
+            ledger.locate(s, "d2", "Вступление. Объём выборки")
+        with self.assertRaisesRegex(ValueError, "нескольких абзацах"):
+            ledger.locate(s, "d3", "Одна фраза.")
+        with self.assertRaisesRegex(ValueError, "однозначно"):
+            ledger.locate(s, "d3", "одна фраза.")
+        with self.assertRaises(ValueError):
+            ledger.locate(s, "d2", typo.replace("58", "62"))
+
+    async def test_facts_and_note_tools_coexist_without_search(self):
+        from knit.report import chat, claims, fact_options
+        from knit.report.sources import Sources
+        s = self.store
+        fact_options.configure(s, True)
+        text = "Сверить выборки"
+        ref = s.ask(1, "Запиши идею: " + text)
+        model = Model(dict(name="note",id="note",args=dict(kind="idea",text=text)),
+                      dict(name="facts",id="facts",args=dict(subject="выборки")), "Готово")
+        _, error = await chat.answer(s, 1, ref, model, AsyncMock(), papers=Sources([]))
+        self.assertIsNone(error)
+        tools = json.loads(s.db.execute("SELECT tools FROM model_calls WHERE caller='chat' LIMIT 1").fetchone()[0])
+        self.assertEqual({tool["function"]["name"] for tool in tools}, {"facts", "note"})
+        data, = s.db.execute("SELECT output FROM tool_calls WHERE name='facts'").fetchone()
+        self.assertIn(text, json.loads(data)["accepted_notes"])
+        self.assertIn(text, facts_view.page(s))
+        claims.revoke(s, claims.rows(s)[0]["id"])
+        self.assertFalse(ledger.facts(s, "выборки")["accepted_notes"])
+        self.assertNotIn(text, facts_view.page(s))
+
+    async def test_account_rechecked_for_queued_decision(self):
+        import asyncio
+        import os
+        from knit.report import accounts, fact_options, report_queue
+        from types import SimpleNamespace
+        first = accounts.Owner("first.1", self.path, self.store.book, False)
+        second = accounts.Owner("second.1", self.path.parent / "other.sqlite", "other", False)
+        owners = {item.subject:item for item in (first,second)}
+        index = SimpleNamespace(lookup=owners.get)
+        with patch.dict(os.environ, KNIT_AUTH="1"), patch.object(report_queue, "model_client", return_value=Model()), \
+                patch.object(report_queue, "edit", new_callable=AsyncMock, return_value=None) as edit, \
+                patch.object(ledger, "changes", return_value=["изменение"]):
+            token = accounts._session.set((index,first.subject))
+            try:
+                with closing(Store()) as local:
+                    fact_options.configure(local, True)
+                    report_queue.update_decisions(local)
+                accounts._session.set((index,second.subject))
+                await asyncio.gather(*list(report_queue._tasks))
+                edit.assert_awaited_once()
+                self.assertEqual(edit.await_args.args[0].book, first.book)
+                self.assertTrue(edit.await_args.args[0].track_spend)
+                self.assertFalse(second.path.exists())
+            finally:
+                accounts._session.reset(token)
 
     def test_literal_and_stale(self):
         s = self.store

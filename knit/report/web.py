@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild, wishes
+from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -47,6 +47,8 @@ def status(store, thread=None):
     else:
         row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
+                size=report_size.saved(store.db, store.book, latest).label() if latest else "",
+                findings=findings.pending(store, latest),
                 enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=repeat, wishes=wishes.read(store),
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
                     for _,pair,_ in queue.pending(store))))
@@ -71,6 +73,7 @@ def changes(versions, number):
 
 
 def excerpt(versions, anchor):
+    anchor = anchor.removeprefix("#")
     try:
         text, exchange = versions.open_source(anchor)
     except ValueError:
@@ -79,7 +82,22 @@ def excerpt(versions, anchor):
     if anchor.startswith("s"):
         ref = anchor.split(":")[0]
     url, step = message_link(versions,ref)
-    return dict(text=reader_text(text, versions.source),
+    role, body = next((role, body) for address, role, body in exchange if address == ref)
+    session = int(ref[1:].split(".")[0])
+    # Live Chainlit steps have transient IDs. Container order within the thread
+    # still matches visible journal entries, excluding superseded answers.
+    index = versions.db.execute("""
+        SELECT position FROM (
+            SELECT ref, row_number() OVER (ORDER BY num)-1 AS position FROM chat_messages m
+            WHERE book=? AND session=? AND NOT EXISTS (
+                SELECT 1 FROM chat_replacements r WHERE r.book=m.book AND r.old_ref=m.ref)
+        ) WHERE ref=?""", (versions.book, session, ref)).fetchone()
+    offset = 0
+    if anchor.startswith("s") and ":" in anchor:
+        url += "~" + anchor
+        offset = int(anchor.split(":")[1])
+    return dict(text=reader_text(text, versions.source), quote=text, ref=ref, role=role,
+                before=body[:offset], whole=text==body, index=index[0] if index else None,
                 exchange=[(address,role,reader_text(body, versions.source)) for address,role,body in exchange],
                 status=exchange.status, url=url, step=step)
 
@@ -109,9 +127,16 @@ def install(app):
         from .sidebar import session_for
         with closing(Store()) as store:
             chat = spend.chat_costs(store, session_for(store, thread))
-        data = await asyncio.to_thread(spend.refresh)
+        if accounts.enabled():
+            data = await asyncio.to_thread(spend.summarize, [accounts.owner().path])
+            data["balance_rub"] = None
+        else:
+            data = await asyncio.to_thread(spend.refresh)
         from .spend_card import card
-        return HTMLResponse(card(spend.card(data,chat)),headers={"Cache-Control":"no-store"})
+        totals = spend.card(data,chat)
+        if accounts.enabled():
+            totals["limit"] = None
+        return HTMLResponse(card(totals),headers={"Cache-Control":"no-store"})
 
     @routes.get("/knit/status")
     async def current(thread: str = ""):
@@ -127,7 +152,13 @@ def install(app):
                     wishes.save(store, raw.decode("utf-8"))
                 if action == "wishes":
                     return {"wishes": wishes.read(store)}
-            if action == "start":
+            if action == "findings":
+                try:
+                    data = await request.json()
+                    findings.decide(store, data["version"], data["shown"], data["selected"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise HTTPException(409, "Не удалось применить выбор. Обновите список.") from exc
+            elif action == "start":
                 queue.configure(store, start=True)
                 queue.schedule(store)
             elif action == "dismiss":
@@ -155,19 +186,24 @@ def install(app):
             return excerpt(Versions(store),anchor)
 
     @routes.api_route("/report/{book}/facts", methods=["GET", "POST"])
-    async def evidence(book: str, request: Request):
-        from . import ledger, fact_options, facts_view
+    async def evidence(book: str, request: Request, panel: bool = False):
+        from . import claims, ledger, fact_options, facts_view
         with closing(Store()) as store:
             if book != store.book:
                 raise HTTPException(404)
             if request.method == "GET":
-                return HTMLResponse(facts_view.page(store, enabled=fact_options.enabled(store)),
+                return HTMLResponse(facts_view.page(store, enabled=fact_options.enabled(store), panel=panel),
                                     headers={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
             try:
                 payload = await request.json()
                 action = payload.get("action") if isinstance(payload, dict) else None
                 if action in ("enable", "disable"):
                     fact_options.configure(store, action == "enable")
+                elif action == "revoke":
+                    number = str(payload.get("id", ""))
+                    if not re.fullmatch(r"[1-9][0-9]{0,17}", number):
+                        raise ValueError("Укажите запись для отзыва.")
+                    claims.revoke(store, int(number))
                 else:
                     ledger.apply(store, payload)
                     if fact_options.enabled(store):
@@ -210,10 +246,11 @@ def install(app):
             return Response(pdf, media_type="application/pdf", headers=headers)
         target = f"/report/{quote(book,safe='')}"
         num = item.number
+        facts = target + "/facts" + ("?panel=1" if panel else "")
         links = (f'<div class="downloads"><a href="?version={num}&format=md">Markdown</a>'
                  '<button type="button" id="copy-md">Скопировать как Markdown</button>'
                  f'<a href="{target}/{num}" target="_blank" rel="noopener">Открыть отдельно ↗</a>'
-                 f'<a href="{target}/facts">Факты</a><a href="{target}/facts#links">Связи</a>'
+                 f'<a href="{facts}">Факты</a><a href="{facts}#links">Связи</a>'
                  f'<a href="{target}">Последняя версия</a></div>')
         extra = Path(__file__).with_name("report_view.html").read_text(encoding="utf-8")
         html = html.replace("<main>", f'<main>{links}{delta}',1).replace(

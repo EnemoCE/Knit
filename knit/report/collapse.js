@@ -98,38 +98,90 @@
     if (row?.textContent.startsWith('[' + number + ']')) reveal(body, row);
   }, true);
 
-  // The report sends literal excerpts. A range can cross emphasis and inline links.
-  window.knitReveal = (step, quote) => {
-    refresh();
-    const body = step.querySelector(selector);
-    if (!body) return false;
-    const phrase = quote?.trim().replace(/\s+/g,' ');
-    if (phrase) for (const block of body.children) {
-      const match = block.textContent.replace(/\s/g,' ').indexOf(phrase);
-      if (match < 0) continue;
-      reveal(body, block);
-      if (!window.CSS?.highlights || !window.Highlight) return true;
-      const range = document.createRange();
-      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      let offset = 0;
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (offset <= match && match < offset + node.length) range.setStart(node, match-offset);
-        if (offset + node.length >= match + phrase.length) {
-          range.setEnd(node, match + phrase.length - offset);
-          const mark = new Highlight(range);
-          CSS.highlights.set('knit-quote', mark);
-          setTimeout(() => {
-            if (CSS.highlights.get('knit-quote') === mark) CSS.highlights.delete('knit-quote');
-          }, 4500);
-          break;
-        }
-        offset += node.length;
+  // Match source Markdown to rendered text without wrapping or replacing React nodes.
+  // Keep the text-node position of each UTF-16 unit, including across inline markup.
+  function visibleWords(source) {
+    return source.replace(/\[d\d+\]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+[.)])\s+/gm, "")
+      .replace(/[\s*_`~]/g, "");
+  }
+
+  function locate(body, quote, before) {
+    const phrase = visibleWords(quote);
+    if (!phrase) return;
+    const map = [], walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let text = "";
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.parentElement.closest('button,script,style,a[href^="#knit-cite-"]')) continue;
+      for (let i=0; i<node.length; i++) {
+        const char = node.data[i];
+        if (/[\s*_`~]/.test(char)) continue;
+        map.push([node,i]);
+        text += char;
       }
-      return true;
     }
-    sections(body).forEach(title => expand(title, true));
-    return false;
+    let at = text.indexOf(phrase);
+    if (at<0) return;
+    // Markdown can make two different source passages look identical.
+    if (text.indexOf(phrase, at+1)>=0) {
+      const prefix = visibleWords(before);
+      at = text.indexOf(prefix+phrase);
+      if (at<0) return;
+      at += prefix.length;
+    }
+    const range = document.createRange();
+    range.setStart(...map[at]);
+    const [last,offset] = map[at+phrase.length-1];
+    range.setEnd(last,offset+1);
+    return range;
+  }
+
+  function scrollToRange(range, body) {
+    // Centre the quoted line itself, even in a paragraph taller than the viewport.
+    const rect = range.getClientRects()[0];
+    if (!rect) return;
+    for (let el=body; el; el=el.parentElement) {
+      if (el.scrollHeight>el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) {
+        el.scrollBy({top:rect.top-el.getBoundingClientRect().top+(rect.height-el.clientHeight)/2});
+        return;
+      }
+    }
+    window.scrollBy({top:rect.top+(rect.height-innerHeight)/2});
+  }
+
+  window.knitReveal = (step, quote, before="", whole=false) => {
+    refresh();
+    const body = step.querySelector(".message-content .prose") ||
+      step.querySelector(".message-content") || step.querySelector(".prose");
+    if (!body) return false;
+    let range = locate(body, quote, before);
+    if (!range && whole && body.textContent.trim()) {
+      range = document.createRange();
+      range.selectNodeContents(body);
+    }
+    if (!range) return false;
+    const titles = sections(body);
+    for (const title of titles) {
+      for (let part=title.nextElementSibling; part && !part.hasAttribute("data-knit-toggle");
+           part=part.nextElementSibling) {
+        if (range.intersectsNode(part)) { expand(title,true); break; }
+      }
+    }
+    scrollToRange(range,body);
+    if (window.CSS?.highlights && window.Highlight) {
+      const mark = new Highlight(range);
+      CSS.highlights.set("knit-quote", mark);
+      setTimeout(() => {
+        if (CSS.highlights.get("knit-quote")===mark) CSS.highlights.delete("knit-quote");
+      }, 8000);
+    } else {
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    return true;
   };
 
   let frame;

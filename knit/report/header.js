@@ -2,7 +2,7 @@
   const panel = document.createElement('aside');
   panel.id = "knit-panel";
   panel.hidden = true;
-  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
+  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-size" hidden></div><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
   const field = document.createElement("label");
   field.className="knit-wishes";
@@ -46,6 +46,7 @@
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
     #knit-panel p {padding:12px 20px}
+    .knit-size {padding:10px 16px 0;font-size:13px;color:#565972}
     .knit-wishes {display:block;padding:12px 16px 0;font-size:13px;font-weight:550}
     .knit-wishes small {float:right;color:#6257c9;font-weight:400}
     .knit-wishes textarea {display:block;width:100%;margin-top:5px;border:1px solid #d6d5e0;
@@ -78,11 +79,18 @@
     button.setAttribute("aria-expanded",String(open));
     if(open && state.version && !frame.src) frame.src = "/report/"+state.book+"?panel=1";
   }
+  const updateFindings = window.knitFindings(panel, data => {
+    if (!inFlight) return sync("findings", data);
+  });
   function apply(next) {
     state = next;
+    updateFindings(state);
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
+    const size = panel.querySelector(".knit-size");
+    size.textContent = state.size || "";
+    size.hidden = !state.size;
     if(!dirty && document.activeElement!==wishes) wishes.value=state.wishes || "";
     const busy = state.rebuild.active || state.state==="running";
     const failed = !busy && (state.rebuild.error || state.skipped>0);
@@ -98,7 +106,7 @@
     frame.hidden = !state.version;
     if (!panel.hidden) toggle(true);
   }
-  async function sync(action="status") {
+  async function sync(action="status", data) {
     const post = action!=="status";
     if (!post && (inFlight || document.hidden)) return;
     if (post) inFlight = true;
@@ -111,7 +119,7 @@
       if(action==="repeat") await flush();
       const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {
         method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"},
-        body:action==="repeat" ? wishes.value : undefined});
+        body:action==="repeat" ? wishes.value : JSON.stringify(data)});
       if(r.status===409) { window.alert((await r.json()).detail); return; }
       if(!r.ok) throw Error();
       const next = await r.json();
@@ -184,19 +192,44 @@
     #knit-costs p {font-size:13px;line-height:1.5;margin:6px 0 0;opacity:.73}
     @media(max-width:540px){#knit-spending,#knit-report {font-size:12px;padding:6px 4px}}
   `;
-  let focus = location.hash.startsWith("#knit-") ? location.hash.slice(6) : "";
-  function highlight(id,quote) {
-    const el = document.getElementById(id) || document.getElementById("step-"+id);
+  let focus;
+  function highlight({step, quote, before, url, index, role, whole}) {
+    let el = document.getElementById(step) || document.getElementById("step-"+step);
+    if (!el && Number.isInteger(index) && new URL(url,location.href).pathname===location.pathname) {
+      // Chainlit assigns transient IDs until the current chat is reloaded.
+      const candidate = document.querySelectorAll('[data-step-type="user_message"],[data-step-type="assistant_message"]')[index];
+      if (candidate?.dataset.stepType===role+"_message") el=candidate;
+    }
     if (!el) return false;
-    if (window.knitReveal?.(el,quote)) return true;
+    if (quote) return !!window.knitReveal?.(el,quote,before,whole);
     el.scrollIntoView({block:"center",behavior:"smooth"});
     el.classList.add("knit-highlight");
     setTimeout(()=>el.classList.remove("knit-highlight"),4500);
     return true;
   }
+  async function followHash() {
+    focus = null;
+    const hash = location.hash;
+    if (!hash.startsWith("#knit-")) return;
+    const [step, anchor] = hash.slice(6).split("~");
+    if (!anchor) focus={step};
+    else {
+      if (!/^s\d+\.\d+:\d+:\d+$/.test(anchor)) return;
+      try {
+        const response = await fetch("/knit/source?anchor="+encodeURIComponent(anchor),{cache:"no-store"});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (location.hash!==hash || data.step!==step) return;
+        focus=data;
+      } catch { return; }
+    }
+    renderHeader();
+  }
+  window.addEventListener("hashchange", followHash);
   window.addEventListener("message",e=>{
     if(e.origin===location.origin && e.source===frame.contentWindow && e.data?.step) {
-      if(!highlight(e.data.step,e.data.quote)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+      if(!highlight(e.data)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+      else if (window.innerWidth<1000) toggle(false);
     }
   });
   function renderHeader() {
@@ -204,9 +237,10 @@
     if (logo && logo.alt!=="Knit") logo.alt="Knit";
     const toolbar=document.querySelector("#readme-button")?.parentElement;
     if(toolbar && !button.isConnected)toolbar.prepend(spending,button);
-    if(focus && highlight(focus)) focus="";
+    if(focus && highlight(focus)) focus=null;
   }
   new MutationObserver(renderHeader).observe(document.body,{childList:true,subtree:true});
+  followHash();
   renderHeader();
   sync();
   setInterval(()=>sync(),3000);

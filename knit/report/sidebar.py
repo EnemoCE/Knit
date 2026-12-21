@@ -14,7 +14,7 @@ from chainlit.types import PageInfo, PaginatedResponse
 from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
-from . import brand
+from . import brand, accounts
 from .cite import chat_text
 from .store import Store
 from .token_count import token_label
@@ -22,6 +22,10 @@ from .token_count import token_label
 WORK_LABEL = "Исследование"
 
 USER = "local"
+
+
+def identifier_for_request():
+    return accounts.owner().subject if accounts.enabled() else USER
 
 
 def setup_sidebar():
@@ -32,7 +36,9 @@ def setup_sidebar():
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
     script = "\n".join(
         Path(__file__).with_name(filename).read_text(encoding="utf-8")
-        for filename in ("collapse.js","header.js"))
+        for filename in ("collapse.js","findings.js","header.js"))
+    if accounts.enabled():
+        script += "\n" + (Path(__file__).parent / "accounts" / "nav.js").read_text(encoding="utf-8")
     (public / "knit-header.js").write_text(script, encoding="utf-8")
     config.ui.default_sidebar_state = "open"
     config.ui.custom_js = "/public/knit-header.js?v=" + hashlib.sha256(script.encode()).hexdigest()[:12]
@@ -74,16 +80,21 @@ def session_for(store, thread_id):
     return row[0] if row else None
 
 
-def thread(row):
+def thread(row, author=None):
     uid, number, name, created = row
+    author = author or identifier_for_request()
     return dict(id=uid, createdAt=created.replace(" ", "T") + "Z", name=name,
-                userId=USER, userIdentifier=USER, steps=[], elements=[], tags=[],
+                userId=author, userIdentifier=author, steps=[], elements=[], tags=[],
                 metadata={"number": number})
 
 
 def tool_content(name, args, result, model=None):
     if name == "facts":
         return "Проверка фактов", args.get("subject", "")
+    if name == "note":
+        if result.get("error"):
+            return "Заметка не сохранена", result["message"]
+        return "Сохранено в памяти", "Идея пользователя" if result["kind"] == "idea" else "Наблюдение пользователя"
     if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
         if name == "search":
@@ -114,15 +125,15 @@ def tool_content(name, args, result, model=None):
 
 class History(BaseDataLayer):
     async def get_user(self, identifier):
-        if identifier == USER:
-            return PersistedUser(id=USER, identifier=USER, createdAt="1970-01-01T00:00:00Z")
+        if identifier == identifier_for_request():
+            return PersistedUser(id=identifier, identifier=identifier, createdAt="1970-01-01T00:00:00Z")
 
     async def create_user(self, user):
         return await self.get_user(user.identifier)
 
     async def get_thread_author(self, thread_id):
         with closing(Store()) as store:
-            return USER if session_for(store, thread_id) else None
+            return identifier_for_request() if session_for(store, thread_id) else None
 
     async def list_threads(self, pagination, filters):
         with closing(Store()) as store:
@@ -133,9 +144,10 @@ class History(BaseDataLayer):
             start = next((i + 1 for i, r in enumerate(rows) if r[0] == pagination.cursor), 0)
             rows = rows[start:]
         page = rows[:pagination.first]
+        author = identifier_for_request()
         return PaginatedResponse(PageInfo(len(rows) > len(page), page[0][0] if page else None,
                                           page[-1][0] if page else None),
-                                 [thread(row) for row in page])
+                                 [thread(row, author) for row in page])
 
     async def get_thread(self, thread_id):
         with closing(Store()) as store:
@@ -151,7 +163,7 @@ class History(BaseDataLayer):
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page')
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page','note','facts')
                         ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
                     group = None

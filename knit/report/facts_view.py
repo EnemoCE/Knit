@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from knit.research import Book
-from . import ledger
+from . import claims, ledger
 
 TEMPLATE = Path(__file__).with_name("facts_view.html").read_text(encoding="utf-8")
 STATUS = {"conflict": "Расхождение", "resolved": "Выбрано человеком", "supported": "Подтверждено"}
@@ -74,7 +74,7 @@ def _diagram(data):
             yield "</section>"
 
 
-def page(store, enabled=False):
+def page(store, enabled=False, *, panel=False):
     slots = ledger.table(store)
     titles = dict(store.db.execute("""SELECT 'd' || d.num, coalesce(nullif(p.title, ''), d.name)
         FROM chat_documents d LEFT JOIN chat_papers p USING(book, num) WHERE d.book=?""", (store.book,)))
@@ -83,11 +83,12 @@ def page(store, enabled=False):
             fact["source_title"] = titles.get(fact["ref"], fact["source"])
     switch = (_form("disable", "Выключить учёт фактов", {}) + "<small>Изменения фактов могут запустить платное обновление отчёта.</small>" if enabled else
               _form("enable", "Включить учёт фактов", {}) + "<small>Дополнительный вызов модели оплачивается отдельно.</small>")
-    back = "/report/" + quote(store.book, safe="")
+    back = "/report/" + quote(store.book, safe="") + ("?panel=1" if panel else "")
     content = (f'<nav><a href="{back}">← Отчёт</a><a href="#facts">Факты</a><a href="#links">Связи</a></nav>'
                + switch)
-    if not slots:
-        return TEMPLATE.replace("<!--ledger-->", content + "<p>Фактов пока нет: они появляются, когда отчёт ссылается на материалы</p>")
-    content += ('<div id="links"><h1>Связи</h1>' + "".join(_diagram(ledger.graph(store))) +
-                '</div><div id="facts"><h1>Факты</h1>' + "".join(_topics(store, slots)) + "</div>")
+    empty = "<p>Фактов пока нет: они появляются, когда отчёт ссылается на материалы</p>"
+    diagram = "".join(_diagram(ledger.graph(store))) if slots else empty
+    facts = "".join(_topics(store, slots)) if slots else empty
+    content += ('<div id="links"><h1>Связи</h1>' + diagram + '</div>'
+                '<div id="facts"><h1>Факты</h1>' + facts + claims.panel(store) + "</div>")
     return TEMPLATE.replace("<!--ledger-->", content)

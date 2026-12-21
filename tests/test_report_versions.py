@@ -50,7 +50,7 @@ class ReportTest(unittest.TestCase):
     def test_invalid_markup(self):
         cases = [
             ('<src ref="s2.1">Да</src>', "не существует"),
-            ('<src ref="s1.1" q="что">Да</src>', "не найдена"),
+            ('<src ref="s1.1" q="когда">Да</src>', "не найдена"),
             ('<src ref="s1.1 d1" q="Что">Да</src>', "одного адреса"),
             ('<src ref="s1.1"><src ref="d1">Да</src></src>', "Вложенный"),
             ('<src ref="s1.1">Да', "Незакрытый"),

@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
 from .chat import local_question, model_client
 from .editor import edit, setup
 from .store import Store
-from . import fact_options
+from . import accounts, fact_options
 
 _locks = WeakValueDictionary()
 _tasks = set()
@@ -133,7 +133,7 @@ def update_decisions(store):
         from .model_options import choice
         from .versions import Versions
         async with _locks.setdefault(book, asyncio.Lock()):
-            with closing(Store(path, book)) as current:
+            with closing(Store(None if accounts.enabled() else path, book)) as current:
                 last = Versions(current).get()
                 if not last or not last.triggers or not fact_options.enabled(current):
                     return

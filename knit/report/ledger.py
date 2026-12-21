@@ -6,12 +6,14 @@ import re
 
 from knit import mi_export, mi_provenance, mi_related, mi_summary, mi_timeline, mi_traversal
 from knit.research import Book, contains
+from . import claims
+from .markup import fragment
 
 
 def locate(store, ref, quote):
     if not isinstance(ref, str) or not re.fullmatch(r"d[1-9][0-9]*", ref):
         raise ValueError("Нужен адрес материала вида d1.")
-    if not isinstance(quote, str) or not quote.strip() or len(quote.splitlines()) != 1:
+    if not isinstance(quote, str) or not quote.strip() or quote.splitlines() != [quote]:
         raise ValueError("Цитата должна быть внутри одного абзаца.")
     row = store.db.execute("SELECT name,version FROM chat_documents WHERE book=? AND num=?",
                            (store.book, ref[1:])).fetchone()
@@ -21,9 +23,12 @@ def locate(store, ref, quote):
     current, body = store.memory.history(name)[-1]
     if version != current:
         raise ValueError("Материал заменён. Нужна цитата из текущей версии.")
-    lines = [i for i, line in enumerate(body.splitlines(), 1) if quote in line]
+    match = fragment(ref, body, quote)
+    # The report can cite the first exact occurrence. The ledger needs one
+    # unambiguous paragraph for checking the other fields in the assertion.
+    lines = [i for i, line in enumerate(body.splitlines(), 1) if match.text in line]
     if not lines:
-        raise ValueError("Цитата не найдена в материале.")
+        raise ValueError("Цитата должна быть внутри одного абзаца.")
     if len(lines) > 1:
         raise ValueError("Цитата встречается в нескольких абзацах. Уточните её.")
     return name, version, lines[0]
@@ -104,7 +109,7 @@ def facts(store, subject):
     for slot in [*summary["keys"], *related]:
         for evidence in slot["evidence"]:
             evidence["ref"] = refs.get((evidence["source"], evidence["version"]))
-    return dict(summary=summary, related=related)
+    return dict(summary=summary, related=related, accepted_notes=claims.context(store))
 
 
 def notices(store):

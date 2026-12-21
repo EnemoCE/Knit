@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from weakref import ref as weakref
 from uuid import uuid4
 
-from . import fact_options, editor, model_options, report_queue, wishes
+from . import accounts, fact_options, editor, model_options, report_queue, wishes
 from .chat import model_client
 from .store import Store
 from .versions import Versions
@@ -60,7 +60,7 @@ def start(store):
     if not update:
         raise ValueError("Нет обновления для повтора")
     path, book = key
-    background = Store(path, book) if isinstance(path, str) else store
+    background = Store(None if accounts.enabled() else path, book) if isinstance(path, str) else store
     job = _Job()
 
     def finished(task):

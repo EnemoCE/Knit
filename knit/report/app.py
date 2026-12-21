@@ -16,7 +16,7 @@ if __package__ != "knit.report":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
-from knit.report import spend
+from knit.report import spend, accounts
 from knit.report import report_queue, model_options, bibliography, settings
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.cite import chat_text
@@ -27,12 +27,16 @@ from knit.report.titles import generate_title
 
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
     raise RuntimeError("Вход без пароля разрешён только на localhost")
-os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
+load_env()
+if not accounts.enabled():
+    os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
 setup_sidebar()
 from chainlit.server import app as server
 from knit.report import web
 web.install(server)
-load_env()
+if accounts.enabled():
+    from knit.report.accounts.views import install
+    install(server)
 os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
 config.ui.name = "Knit"
@@ -44,9 +48,10 @@ if config.features.spontaneous_file_upload:
 locks = WeakValueDictionary()
 
 
-@cl.header_auth_callback
-async def login(headers):
-    return cl.User(identifier=USER)
+if not accounts.enabled():
+    @cl.header_auth_callback
+    async def login(headers):
+        return cl.User(identifier=USER)
 
 
 @cl.data_layer
@@ -74,13 +79,16 @@ async def offer_regeneration(address, message_id, steps):
     cl.user_session.set("regenerate", action)
 
 
-_backfill = None
+_backfills = {}
 
 
 def refresh_citations():
-    global _backfill
-    if os.getenv("KNIT_ALLOW_REMOTE") == "1" and (_backfill is None or _backfill.cancelled()):
-        _backfill = asyncio.create_task(bibliography.refresh())
+    if os.getenv("KNIT_ALLOW_REMOTE") != "1":
+        return
+    book = accounts.owner().book if accounts.enabled() else None
+    task = _backfills.get(book)
+    if task is None or task.cancelled():
+        _backfills[book] = asyncio.create_task(bibliography.refresh())
 
 
 @cl.on_chat_start
@@ -150,7 +158,7 @@ async def respond(store, session, ref, client, previous=None):
                                       show=show_tool,
                                       replace_ref=previous.payload["ref"] if previous else None)
     except spend.BudgetReached as exc:
-        await cl.Message(content=str(exc)).send()
+        await cl.Message(content="Проверьте лимит у администратора." if accounts.enabled() else str(exc)).send()
         return
     if error:
         reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
@@ -204,7 +212,7 @@ async def on_message(message):
         if client:
             spend.check()
     except spend.BudgetReached as exc:
-        await cl.Message(content=str(exc)).send()
+        await cl.Message(content="Проверьте лимит у администратора." if accounts.enabled() else str(exc)).send()
         return
     except RemoteDisabled as exc:
         await cl.Message(content=str(exc)).send()

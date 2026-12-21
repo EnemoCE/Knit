@@ -4,7 +4,7 @@ import os
 import time
 from uuid import uuid4
 
-from .. import journal
+from .. import claims, journal
 from ..papers import QueryError, failure
 
 
@@ -46,6 +46,12 @@ async def execute(store, source, user_ref, call, show, parent, model):
                 raise QueryError("Учёт фактов выключен.")
             result = ledger.facts(store, args["subject"])
             read["subject"] = args["subject"]
+        elif name == "note":
+            try:
+                result = claims.note(store, user_ref, args["text"], args["kind"])
+            except (ValueError, KeyError) as exc:
+                raise QueryError(str(exc)) from None
+            written["claim"] = result["id"]
         elif name == "search":
             result = await source.search(args["query"], args["source"], record=record)
             written["found"] = len(result)

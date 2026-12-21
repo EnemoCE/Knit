@@ -38,7 +38,7 @@ svg{display:block;width:100%;margin:auto}
 document.addEventListener("submit",async event=>{
   event.preventDefault();
   const form=event.target,action=form.dataset.action;
-  if(action==="retract"&&!confirm("Отозвать запись? Она останется в истории."))return;
+  if(["retract","revoke"].includes(action)&&!confirm("Отозвать запись? Она останется в истории."))return;
   const button=form.querySelector("button");
   button.disabled=true;
   try{

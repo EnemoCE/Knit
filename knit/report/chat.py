@@ -7,7 +7,7 @@ import os
 import time
 from uuid import uuid4
 
-from . import journal, spend
+from . import claims, journal, spend
 from pathlib import Path
 
 from langchain_openai import ChatOpenAI
@@ -105,8 +105,9 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                 type="object", properties={"subject": {"type": "string"}}, required=["subject"],
                 additionalProperties=False))))
             messages[0]["content"] += "\n" + (PROMPTS / "chat-facts.md").read_text(encoding="utf-8")
-        if not specs:
-            papers = None
+        if memory := claims.context(store):
+            messages.insert(1, dict(role="user", content=journal.pack({"accepted_notes": memory})))
+        specs = [*specs, claims.NOTE]
     opened, visible, retried = 0, "", False
 
     async def run_tools(calls, content, parent, saved=None):
@@ -132,7 +133,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
         if not remaining:
             status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
-        elif not opened and (not multi or papers.names):
+        elif not opened and any(c['name'] in ('search', 'search_papers') for c in calls):
             method = "open" if multi else "open_paper"
             status += f"Открой релевантные статьи через {method} по точным id из результатов."
         messages.append(dict(role="system", content=status))

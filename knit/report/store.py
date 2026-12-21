@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal, spend
+from . import journal, spend, accounts
 
 from knit.memory import Memory
 
@@ -28,10 +28,16 @@ class Exchange(list):
 
 class Store:
     def __init__(self, path=None, book=None):
+        personal = path is None and accounts.enabled()
+        if personal:
+            identity = accounts.owner()
+            if book is not None and book != identity.book:
+                raise PermissionError("Тетрадь недоступна")
+            path, book = identity.path, identity.book
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
         path.parent.mkdir(parents=True, exist_ok=True)
         self.track_spend = str(path) != ":memory:" and (
-            Path("runs").resolve() in path.resolve().parents or
+            personal or Path("runs").resolve() in path.resolve().parents or
             path.resolve() == Path(os.getenv("KNIT_DB", "runs/knit.sqlite")).resolve())
         self.book = book or os.getenv("KNIT_BOOK", "default")
         self.memory = Memory(path, self.book)

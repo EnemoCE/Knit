@@ -5,7 +5,8 @@ from functools import cache
 import hashlib
 import html
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from .quotes import locate
 from urllib.parse import quote as urlquote, urlsplit
 
 ADDRESS = r"(?:s[1-9][0-9]*\.[1-9][0-9]*|d[1-9][0-9]*)"
@@ -20,6 +21,11 @@ class Fragment:
     length: int
     text: str
     checksum: str
+    match: str = field(default="exact", compare=False)
+
+    @property
+    def quote_checksum(self):
+        return hashlib.sha256(self.text.encode()).hexdigest()
 
     def anchor(self):
         return f"{self.ref}:{self.offset}:{self.length}"
@@ -160,12 +166,25 @@ def escape_source(text):
 
 
 def fragment(ref, text, quote=None):
-    # Same Unicode offsets and UTF-8 checksum as evaluate.provenance.
-    offset = 0 if quote is None else text.find(quote)
-    if offset < 0:
-        raise ValueError(f"Цитата q не найдена в источнике {ref}")
-    part = text if quote is None else quote
-    return Fragment(ref, offset, len(part), part, hashlib.sha256(text.encode()).hexdigest())
+    start, end, method = locate(text, quote, ref)
+    return Fragment(ref, start, end-start, text[start:end], hashlib.sha256(text.encode()).hexdigest(), method)
+
+
+def canonical_body(body, source):
+    """Validate before replacing q attributes, then preserve the source spelling."""
+    _, fragments = parse(body, source)
+    matches = iter(fragments)
+    def rewrite(tag):
+        attrs = list(ATTRIBUTE.finditer(tag[0]))
+        ref = next(m for m in attrs if m[1]=="ref")
+        items = [next(matches) for _ in ref[2].split()]
+        q = next((m for m in attrs if m[1]=="q"), None)
+        if q and items[0].match in ("normalized","fuzzy"):
+            return tag[0][:q.start(2)] + html.escape(items[0].text, quote=True) + tag[0][q.end(2):]
+        return tag[0]
+    if any(f.match in ("normalized","fuzzy") for f in fragments):
+        body = re.sub(r'<src\b(?:[^">]|"[^"]*")*>', rewrite, body)
+    return body, fragments
 
 
 def _opening(body, pos):
@@ -232,7 +251,7 @@ def parse(body, source, *, citations=None):
                     excerpt = candidate
                     if ref.startswith("s"):
                         citations.quotes.setdefault(ref, []).append((None, citations.text(excerpt)))
-            links.append(citations.link(item, quote or excerpt))
+            links.append(citations.link(item, item.text if quote else excerpt))
         block = "\n" in content or content.lstrip().startswith("|")
         claim = "" if excerpt else display(content.rstrip()) + ("\n\n" if block else " ")
         output.append(claim + "".join(links))
