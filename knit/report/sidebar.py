@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Chainlit's built-in thread history backed only by the Knit journal."""
+import hashlib
 import json
 import os
-import shutil
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -15,7 +15,7 @@ from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
 from . import brand
-from .markup import reader_text
+from .cite import chat_text
 from .store import Store
 from .token_count import token_label
 
@@ -30,9 +30,12 @@ def setup_sidebar():
     config.ui.description = "Knit — исследовательская тетрадь с поиском по литературе"
     config.ui.custom_meta_image_url = "/public/logo_light.svg"
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
-    shutil.copyfile(Path(__file__).with_name("header.js"), public / "knit-header.js")
+    script = "\n".join(
+        Path(__file__).with_name(filename).read_text(encoding="utf-8")
+        for filename in ("collapse.js","header.js"))
+    (public / "knit-header.js").write_text(script, encoding="utf-8")
     config.ui.default_sidebar_state = "open"
-    config.ui.custom_js = "/public/knit-header.js"
+    config.ui.custom_js = "/public/knit-header.js?v=" + hashlib.sha256(script.encode()).hexdigest()[:12]
     # Chainlit 2.12 ships no Russian translation. Its default confirmation
     # incorrectly says that creating a new chat will erase the existing one.
     lang = config.load_translation("en-US")
@@ -142,7 +145,7 @@ class History(BaseDataLayer):
                 "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
             for ref, role, text in store.history(row[1]):
                 if role == "assistant":
-                    text = reader_text(text, store.source)
+                    text = chat_text(text, store)
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
