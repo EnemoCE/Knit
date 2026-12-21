@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""MiMo calibration only. Rates and context from https://aitunnel.ru/models/mimo-v2-6-pro."""
+import json
+import os
+from decimal import Decimal
+
+CONTEXT = 1_048_576
+OUTPUT = 131_072
+INPUT_RATE = Decimal("0.000087")
+OUTPUT_RATE = Decimal("0.000174")
+
+
+class StopRun(RuntimeError):
+    pass
+
+
+def spent(db):
+    amounts = db.execute("SELECT cost_rub FROM model_calls")
+    total = Decimal(0)
+    for value, in amounts:
+        if value is None:
+            raise StopRun("Нет цены одного из вызовов. Проверьте списание перед продолжением.")
+        total += Decimal(str(value))
+    return total
+
+
+class Budget:
+    """Reserve even for a cache miss. Never rely on cached input for admission."""
+    def __init__(self, db, maximum, tokenizer=None):
+        self.db = db
+        self.maximum = Decimal(str(maximum))
+        self.tokenizer = tokenizer
+        if not self.maximum.is_finite() or not 0 < self.maximum <= 300:
+            raise ValueError("Лимит калибровки должен быть от 0 до 300 ₽")
+
+    def __call__(self, messages, params):
+        if os.environ.get("KNIT_MODEL") != "mimo-v2.6-pro":
+            raise StopRun("Тариф проверен только для mimo-v2.6-pro")
+        raw = json.dumps([messages, params], ensure_ascii=False)
+        # Allow for the chat template, tool definitions and tokenizer differences.
+        tokens = (int(1.15 * len(self.tokenizer.encode(raw, add_special_tokens=False).ids))
+                  if self.tokenizer else len(raw.encode())) + 2048
+        output = int(os.getenv("KNIT_MAX_TOKENS", OUTPUT))
+        reserve = tokens * INPUT_RATE + output * OUTPUT_RATE + Decimal("0.10")
+        if spent(self.db) + reserve > self.maximum:
+            raise StopRun(f"Недостаточно бюджета для следующего вызова с резервом {reserve:.2f} ₽")
