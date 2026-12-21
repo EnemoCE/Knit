@@ -5,7 +5,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from notebook import Invalid
+from knit_eval.reference_store import Invalid
 
 
 PROMPT_VERSION = 'extract-v1'

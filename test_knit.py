@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent import replay, run
+from knit_eval.reference_agent import replay, run
 from evaluate import story
 from local_model import check
-from notebook import Notebook
+from knit_eval.reference_store import Notebook
 
 
 class KnitTest(unittest.TestCase):

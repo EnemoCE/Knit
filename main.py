@@ -5,9 +5,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from agent import CONTEXT, append_trace, replay, run
+from knit_eval.reference_agent import CONTEXT, append_trace, replay, run
 from local_model import TransformersModel, extract
-from notebook import Invalid, Notebook
+from knit_eval.reference_store import Invalid, Notebook
 
 
 def parse():

@@ -4,7 +4,7 @@ import sqlite3
 import time
 import uuid
 
-from notebook import Invalid, canonical, packed
+from .reference_store import Invalid, canonical, packed
 
 
 VERSION = 'knit-0.1'
