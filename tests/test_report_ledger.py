@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
@@ -19,7 +20,8 @@ class Ledger(unittest.IsolatedAsyncioTestCase):
         self.name = material["name"]
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.store = s = Store(Path(folder.name) / "base.sqlite")
+        self.path = Path(folder.name) / "base.sqlite"
+        self.store = s = Store(self.path)
         self.addCleanup(s.close)
         session = s.new_session()
         self.refs = []
@@ -60,13 +62,22 @@ class Ledger(unittest.IsolatedAsyncioTestCase):
         other = ledger.record(s, **dict(self.args, ref="d2", quote="6 %", value="6 %"))
         self.assertEqual(other["status"], "conflict")
         self.assertIn("41 % (d1) против 6 % (d2)", ledger.changes(s, 1)[0])
-        self.assertIn("Выбрать это значение", facts_view.page(s))
+        page = facts_view.page(s)
+        self.assertEqual(page.count("Выбрать это значение"), 2)
+        self.assertIn(self.text, page)
+        self.assertIn("Торможение — 6 %.", page)
+        slot = ledger.facts(s, "торможение")["summary"]["keys"][0]
+        self.assertEqual({e["ref"] for alt in slot["alternatives"] for e in alt["facts"]}, {"d1", "d2"})
         with self.assertRaisesRegex(ValueError, "причину"):
             ledger.apply(s, dict(action="choose", id=winner))
         ledger.apply(s, dict(action="choose", id=winner, reason="Знаменатель совпадает"))
         self.assertEqual(ledger.table(s)[0]["status"], "resolved")
         self.assertIn("Знаменатель совпадает", ledger.changes(s, 1)[0])
-        self.assertEqual(ledger.facts(s, "торможение")["summary"]["claim_count"], 2)
+        detail = ledger.facts(s, "торможение")
+        self.assertEqual(detail["summary"]["claim_count"], 2)
+        self.assertEqual(detail["summary"]["keys"][0]["accepted"]["ref"], "d1")
+        self.assertTrue(detail["related"])
+        self.assertEqual(detail["related"][0]["evidence"][0]["ref"], "d1")
         ledger.apply(s, dict(action="retract", id=other["id"]))
         self.assertEqual(ledger.table(s)[0]["status"], "supported")
         self.assertIn("отозвано", ledger.changes(s, 1)[0])
@@ -142,6 +153,22 @@ class Ledger(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ledger.changes(s, 1))
         await facts_run.run(s, Model(), second, enabled=True)
         self.assertEqual(ledger.changes(s, 2), [])
+
+    async def test_fixture_record_and_human_choice_survive_reopening(self):
+        s = self.store
+        attempt = dict(name="record_fact", id="tool", args=dict(self.args, quote=self.text))
+        result = await facts_run.run(s, Model(attempt, "Готово"), self.v, enabled=True)
+        self.assertEqual(result["outcome"], "ok")
+        self.assertEqual(ledger.changes(s, self.v.number), [])
+        s.ask(1, "Репликация", [("replication", "Торможение — 6 %.")])
+        second = ledger.record(s, **dict(self.args, ref="d2", quote="6 %", value="6 %"))
+        self.assertEqual(second["status"], "conflict")
+        self.assertIn("расхождение", ledger.changes(s, self.v.number)[0])
+        ledger.apply(s, dict(action="choose", id=second["id"], reason="Есть контроль нагрева"))
+        with closing(Store(self.path, s.book)) as reopened:
+            self.assertIn("Есть контроль нагрева", ledger.changes(reopened, self.v.number)[0])
+            self.assertIn("Выбрано человеком", facts_view.page(reopened, enabled=True))
+            self.assertEqual(Versions(reopened).get(), self.v)
 
     async def test_timeout_and_budget_do_not_change_report(self):
         result = await facts_run.run(self.store, Model(None), self.v, enabled=True, seconds=.01)

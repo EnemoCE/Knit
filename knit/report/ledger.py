@@ -97,7 +97,14 @@ def graph(store, start=None):
 
 def facts(store, subject):
     book = Book(store.memory)
-    return dict(summary=mi_summary.summarize(book, subject), related=mi_related.related(book, subject))
+    summary = mi_summary.summarize(book, subject)
+    related = mi_related.related(book, subject)
+    refs = _refs(store)
+    # The summary shares evidence dicts with accepted and alternative values.
+    for slot in [*summary["keys"], *related]:
+        for evidence in slot["evidence"]:
+            evidence["ref"] = refs.get((evidence["source"], evidence["version"]))
+    return dict(summary=summary, related=related)
 
 
 def notices(store):
