@@ -2,9 +2,11 @@
 """Regenerate reader artifacts from the journal, including unfinished turns."""
 import csv
 import json
+import re
+from math import ceil
 from statistics import mean
 
-from .limits import CONTEXT, OUTPUT
+from .limits import CONTEXT, OUTPUT, unknown_reserve
 
 
 def rows(db, table, trace):
@@ -19,9 +21,16 @@ def tool_lines(tool):
         lines += [f"- [{p['title']}]({p['url']}) · {p['year']} · {p['id']}" for p in output]
         return lines
     if "ref" not in output:
-        return [f"**Ошибка** · {tool['name']} · {tool['error']}"]
+        query = args.get("query", args.get("id", ""))
+        return [f"**Ошибка** · {tool['name']} · {query} · {tool['error']}"]
     access = "полный текст" if output["full"] else "аннотация"
-    return [f"**Открыта статья** · {output['ref']} · [{output['title']}]({output['url']}) · {access}"]
+    warning = f" · сбой загрузки полного текста ({tool['error']})" if tool["error"] else ""
+    return [f"**Открыта статья** · {output['ref']} · [{output['title']}]({output['url']}) · {access}{warning}"]
+
+
+def markdown_message(text):
+    # Keep headings within the exchange when navigating the Markdown outline.
+    return re.sub(r"^(#{1,6}) ", lambda m: "#" * min(6, len(m[1])+3) + " ", text, flags=re.M)
 
 
 def export(store, folder, tok, preflight):
@@ -43,9 +52,12 @@ def export(store, folder, tok, preflight):
         reply_ref = next((c["reply_ref"] for c in assistant if c["reply_ref"]), "")
         reply = history.get(reply_ref, "")
         dialog.extend([f"### Обмен {n}", "", f"**{ref} · Пользователь**", "", user, ""])
-        for t in tools:
-            dialog.extend([*tool_lines(t), ""])
-        dialog.extend([f"**{reply_ref} · MiMo**" if reply else "**Ответ не завершён**", "", reply, ""])
+        if tools:
+            dialog.extend([f"**Шаги поиска и чтения · {len(tools)}**", ""])
+            for t in tools:
+                dialog.extend([*tool_lines(t), ""])
+        dialog.extend([f"**{reply_ref} · MiMo**" if reply else "**Ответ не завершён**",
+                       "", markdown_message(reply), "", "---", ""])
         materials = [json.loads(t["output"]) for t in tools if t["name"] == "open_paper"]
         texts = [m["text"] for m in materials if "text" in m]
         user_tokens, reply_tokens = size(user), size(reply)
@@ -60,6 +72,7 @@ def export(store, folder, tok, preflight):
             n=n, session=session, status="ok" if done else "incomplete", user_chars=len(user),
             user_tokens=user_tokens, answer_chars=len(reply), answer_tokens=reply_tokens,
             input_tokens=sum(c["input_tokens"] or 0 for c in assistant),
+            cached_tokens=sum(c.get("cached_tokens") or 0 for c in assistant),
             peak_input=max((c["input_tokens"] or 0 for c in assistant), default=0),
             reasoning=sum(c["reasoning_tokens"] or 0 for c in assistant),
             searches=sum(t["name"] == "search_papers" for t in tools), opened=len(texts),
@@ -78,9 +91,16 @@ def export(store, folder, tok, preflight):
         writer.writeheader()
         writer.writerows(stats)
     complete = [s for s in stats if s["status"] == "ok"]
+    manifest = json.loads((folder/"manifest.json").read_text())
+    reserve = float(manifest["reserve_rub"]) + float(unknown_reserve(db))
     lines = ["# Калибровка MiMo V2.6 Pro", "",
              f"Завершено обменов — {len(complete)}. Диалог стоил {total:.2f} ₽, с проверками — {float(preflight)+total:.2f} ₽.",
-             "", f"[AITunnel](https://aitunnel.ru/models/mimo-v2-6-pro) указывает окно {CONTEXT:,} токенов на вход и ответ вместе. "
+             "", f"Подтверждённая стоимость проверок — {float(preflight):.2f} ₽. "
+             f"Отдельно зарезервировано {reserve:.2f} ₽ на запросы без цены. "
+             "В расходы этот резерв не включён.",
+             "", "## Контекст", "",
+             f"[FAQ AITunnel](https://aitunnel.ru/faq/kakoj-kontekst-mimo-v2-6-pro) указывает окно {CONTEXT:,} токенов на вход и ответ вместе. "
+             "[Карточка модели](https://aitunnel.ru/models/mimo-v2-6-pro) указывает 1 050 000. Для расчётов использовано меньшее значение. "
              f"При резерве {OUTPUT:,} на выход для входа остаётся {CONTEXT-OUTPUT:,}. "
              "Короткий пробный запрос с полным лимитом выхода принят. Предельный вход экспериментально не заполняли.", ""]
     if complete:
@@ -91,16 +111,36 @@ def export(store, folder, tok, preflight):
         lines += [
             f"Максимальный размер переписки в одном чате — {max(s['chat_tokens'] for s in complete)} токенов "
             f"({max(s['context_percent'] for s in complete):.2f}% окна). Пиковый вход одного запроса — {max(s['peak_input'] for s in complete)} токенов.",
-            f"При сохранении средней длины в непрерывном чате половина окна ожидается около обмена {CONTEXT/2/turns:.0f}, "
-            f"всё окно — около {CONTEXT/turns:.0f}. Это линейная оценка. Каждые 10 обменов история здесь начинается заново.",
+            f"При сохранении средней длины в непрерывном чате половина окна ожидается около обмена {ceil(CONTEXT/2/turns)}, "
+            f"всё окно — около {ceil(CONTEXT/turns)}. Это линейная оценка. Каждые 10 обменов история здесь начинается заново.",
+            "", f"Сумма видимых реплик всех чатов — {round(turns*count)} токенов. "
+            f"Если склеить 40 похожих обменов для читателя, это около {40*turns:,.0f} токенов "
+            f"({4000*turns/CONTEXT:.1f}% окна). С полным резервом выхода вход исчерпается около "
+            f"обмена {ceil((CONTEXT-OUTPUT)/turns)} ещё до учёта системного промпта и результатов поиска.",
             "", f"В среднем в ответе {mean(s['answer_tokens'] for s in complete):.0f} токенов. "
             f"В паре реплик {turns:.0f}, с текстами открытых статей {with_docs:.0f}. "
             f"Поиск был в {sum(s['searches']>0 for s in complete)}/{count} ответов, в среднем {mean(s['searches'] for s in complete):.2f} запроса.",
+            "", f"Открытий статей — {sum(s['opened'] for s in complete)}, "
+            f"из них с полным текстом — {sum(s['full_texts'] for s in complete)}. "
+            f"Обменов со сбоями — {sum(bool(s['errors']) for s in complete)}.",
             "", f"Завершённые обмены заняли {duration/60:.1f} мин. Среднее время с имитатором — {duration/count:.1f} с. "
             f"Средняя цена — {mean(s['cost_rub'] for s in complete):.2f} ₽.", ""]
         for target in (40, 100):
             lines.append(f"- При том же режиме {target} обменов займут около {duration*target/count/60:.1f} мин и обойдутся в {mean(s['cost_rub'] for s in complete)*target:.2f} ₽.")
-    lines += ["", "## Размеры и поиск", "",
+    inp, cached, hits, measured, calls = db.execute("""
+        SELECT sum(input_tokens),sum(cached_tokens),sum(cached_tokens>0),
+               count(cached_tokens),count(*) FROM model_calls WHERE error IS NOT 'budget'
+    """).fetchone()
+    lines += ["", "## Тариф и кэш", "",
+              "По [тарифу MiMo](https://aitunnel.ru/models/mimo-v2-6-pro) за 1000 токенов платим в рублях.",
+              "", "| Маршрут | Обычный вход | Повторный вход из кэша | Выход |",
+              "|---|---:|---:|---:|", "| Xiaomi | 0,087 | 0,00072 | 0,174 |",
+              "| DeepInfra | 0,0774 | 0,00065 | 0,1566 |", "",
+              f"Поле cached_tokens пришло в {measured} из {calls} вызовов обеих ролей. "
+              f"Повторный вход обнаружен в {hits or 0}. Из {inp or 0} токенов входа "
+              f"провайдер отметил {cached or 0} как кэшированные ({100*(cached or 0)/(inp or 1):.1f}%). "
+              "Цена по журналу взята из usage.cost. Попадание в кэш при следующем чтении не гарантировано.",
+              "", "## Размеры и поиск", "",
               "| № | Чат | Вопрос, зн. / ток. | Ответ, зн. / ток. | Вход, сумма / пик | Рассуждения | Поиск | Открыто / полных | Материалы, зн. / ток. | Чат, ток. / % окна |",
               "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for s in stats:

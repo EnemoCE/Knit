@@ -64,7 +64,7 @@ async def simulate(store, client, trace_id, session, ref, messages, budget):
             text += part.text
         if not text.strip() or finish != "stop":
             error = finish or "empty"
-    except StopRun:
+    except (StopRun, spend.BudgetReached):
         error, usage = "budget", {"cost": 0}
         raise
     except Exception as exc:
@@ -82,7 +82,10 @@ async def simulate(store, client, trace_id, session, ref, messages, budget):
 
 
 def checks(folder):
-    total = Decimal("0.01")  # One short output-limit probe
+    probe = folder / "probe.json"
+    total = Decimal(json.loads(probe.read_text())["cost_rub"]) if probe.exists() else Decimal(0)
+    if not total.is_finite() or total < 0:
+        raise StopRun("Проверьте цену пробы")
     for i in range(1, 4):
         path = folder / f"check-{i}.sqlite"
         if not path.exists():
@@ -116,6 +119,8 @@ async def run(args):
         db.execute("""CREATE TABLE IF NOT EXISTS exchanges(
             n INTEGER PRIMARY KEY, session INTEGER, ref TEXT, trace_id TEXT UNIQUE,
             started_ms INTEGER, done_ms INTEGER)""")
+        if args.max_rub <= preflight + reserve:
+            raise StopRun("Цена проверок и резерв исчерпали лимит прогона")
         budget = Budget(db, args.max_rub - preflight - reserve, tok)
         meta = dict(agenda_sha=hashlib.sha256(args.plan.read_bytes()).hexdigest(),
                     model=client.model_name, route=client.extra_body["provider"],
@@ -167,12 +172,23 @@ def main():
     parser.add_argument("plan", type=Path, nargs="?", default=Path("eval/dialogs/agendas/reward-long.json"))
     parser.add_argument("--max-rub", type=Decimal, default=Decimal(300))
     parser.add_argument("--exchanges", type=int, default=20)
+    parser.add_argument("--export-only", action="store_true", help="Пересобрать файлы без вызовов модели")
     args = parser.parse_args()
+    if args.export_only:
+        key = json.loads(args.plan.read_text(encoding="utf-8"))["id"]
+        folder = Path("runs/calibration") / key
+        meta = json.loads((folder/"manifest.json").read_text())
+        if not (folder/"journal.sqlite").is_file() or not Path("runs/tokenizer.json").exists():
+            parser.error("Нужны локальные журнал и словарь")
+        with closing(Store(folder/"journal.sqlite", key)) as store:
+            store.db.execute("BEGIN")
+            export(store, folder, tokenizer(), Decimal(meta["preflight_rub"]))
+        return
     if not args.max_rub.is_finite() or not 0 < args.max_rub <= 300 or args.exchanges < 1:
         parser.error("Проверьте бюджет и число обменов")
     try:
         asyncio.run(run(args))
-    except StopRun as exc:
+    except (StopRun, spend.BudgetReached) as exc:
         raise SystemExit(str(exc)) from None
 
 

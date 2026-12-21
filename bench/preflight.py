@@ -27,7 +27,9 @@ async def check(folder, i, question):
             s.ask(s.new_session(), question)
         if len(s.history(1)) < 2:
             last = s.db.execute("SELECT trace_id FROM model_calls ORDER BY rowid DESC LIMIT 1").fetchone()
-            _, error = await answer(s, 1, "s1.1", model_client(), quiet, papers=EuropePMC(),
+            client = model_client()
+            client.extra_body["provider"] = {"order": ["xiaomi", "deepinfra"], "allow_fallbacks": False}
+            _, error = await answer(s, 1, "s1.1", client, quiet, papers=EuropePMC(),
                                     guard=Budget(s.db, 75), trace_id=last[0] if last else None)
             if error:
                 raise RuntimeError(error)
