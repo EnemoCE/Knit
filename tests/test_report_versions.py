@@ -71,8 +71,8 @@ class ReportTest(unittest.TestCase):
         table = "| Сон |\n|---|\n| 10 минут |"
         body = f'<src ref="s1.2 d1">\n{table}\n</src>'
         human, fragments = parse(body, self.store.source)
-        self.assertIn(table + "\n\n[↗ 1·2]", human)
-        self.assertIn("[↗ d1]", human)
+        self.assertIn(table + "\n\n[↗](#message-1)", human)
+        self.assertIn("[[1]](#paper-1)", human)
         self.assertEqual([f.text for f in fragments],
                          [self.store.texts["s1.2"], self.store.texts["d1"]])
         self.assertEqual(self.v.open_source(fragments[1]), ("Данные таблицы", self.store.exchange))
@@ -81,7 +81,7 @@ class ReportTest(unittest.TestCase):
         raw = '<src ref="s1.1">Да</src> <SRC> < 2'
         safe = escape_source(raw)
         self.assertEqual(safe, '&lt;src ref="s1.1">Да&lt;/src> &lt;SRC> < 2')
-        self.assertEqual(parse(safe, self.store.source), (safe, ()))
+        self.assertEqual(parse(safe, self.store.source), (safe.replace("s1.1", "сообщение"), ()))
 
     def test_editor_probe(self):
         path = Path(__file__).resolve().parents[1] / "eval/dialogs/editor-probe.json"
@@ -94,8 +94,8 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("<src", human)
         self.assertNotIn("sec-", human)
         self.assertIn("## Что уже известно", human)
-        self.assertIn("[↗ 1·2]", human)
-        self.assertIn("[↗ 1·4]", human)
+        self.assertIn("[↗](#message-1)", human)
+        self.assertIn("[↗](#message-2)", human)
         del self.store.texts["s1.2"]
         with self.assertRaisesRegex(ValueError, "s1.2"):
             report.render(self.store.source)
@@ -164,6 +164,6 @@ class ReportTest(unittest.TestCase):
         body = self.section.body + ' <src ref="s1.2" q="412">Участников 412.</src>'
         saved = self.v.save(Report("Опыт", (Section("Итог", body),)), "one", "создан", [])
         first, second = saved.fragments
-        self.assertNotEqual(first.link(), second.link())
+        self.assertNotEqual(first.anchor(), second.anchor())
         self.assertEqual(self.v.open_source(second)[0], "412")
-        self.assertIn(second.link(), saved.report.render(self.store.source))
+        self.assertEqual(saved.report.render(self.store.source).count("[↗](#message-1)"), 2)

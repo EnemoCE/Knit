@@ -1,112 +1,124 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Reader views for a single saved report. All resources are local."""
-from datetime import datetime, timezone
 from functools import cache
 from html import escape
 from pathlib import Path
-import re
 
 from markdown_it import MarkdownIt
 
-from .token_count import token_label
-from .markup import TAG, _opening, parse
+from .markup import Citations, http_url, local_time, parse, reader_text
 
 _LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
 
+CITATION_JS = """
+document.addEventListener("click", event => {
+  const link = event.target.closest("a.citation");
+  if (!link) return;
+  const report = link.closest(".knit-report");
+  if (!report) return;
+  report.querySelectorAll(".highlight").forEach(row => row.classList.remove("highlight"));
+  if (!link.dataset.quote) return;
+  const row = report.querySelector("#" + link.dataset.quote);
+  if (!row) return;
+  row.closest("details").open = true;
+  row.classList.add("highlight");
+  requestAnimationFrame(() => row.scrollIntoView({block: "nearest"}));
+});
+"""
 
-def _anchor(item):
-    return f"{item.ref}:{item.offset}:{item.length}"
+
+def _link_attrs(href, citations):
+    if href not in citations.links:
+        url = http_url(href)
+        return {"href": url, "target": "_blank", "rel": "noopener noreferrer"} if url else {}
+    item, target, key, quote = citations.links[href]
+    attrs = {"href": "#" + target, "class": "citation", "data-ref": item.ref, "id": key}
+    if item.ref.startswith("s"):
+        attrs.update({"title": "сообщение в чате", "aria-label": "Сообщение в чате",
+                      "data-anchor": item.anchor()})
+    elif quote:
+        attrs["data-quote"] = f"quote-{quote}"
+    return attrs
 
 
-def _render(version, source, demo):
-    """Generate only links to known fragments. Never load images or interpret raw HTML."""
+def _render(version, source, demo, chat_link=None):
+    """Render the saved text without raw HTML or remote images."""
     md = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
-    fragments = {}
-    parts = [f'<article class="knit-report"><h1>{escape(version.report.title)}</h1>']
+    citations = Citations(source, for_html=True)
+    title = escape(reader_text(version.report.title, source))
+    parts = [f'<article class="knit-report"><h1>{title}</h1>']
     if demo:
         parts.append('<p class="notice">Демонстрационный отчёт. Работы и численные данные вымышлены.</p>')
     if version.report.sections:
         parts.append('<div class="toc" role="navigation" aria-label="Оглавление"><b>Оглавление</b><ol>')
         for section in version.report.sections:
-            parts.append(f'<li><a href="#{escape(section.id)}">{escape(section.title)}</a></li>')
+            parts.append(f'<li><a href="#{escape(section.id)}">{escape(citations.text(section.title))}</a></li>')
         parts.append("</ol></div>")
     for section in version.report.sections:
-        body, refs = parse(section.body, source)
-        fragments.update((_anchor(f), f) for f in refs)
+        body, _ = parse(section.body, source, citations=citations)
         tokens = md.parse(body)
         for block in tokens:
             for token in block.children or ():
-                if token.type != "link_open":
-                    continue
-                href = token.attrGet("href")
-                item = fragments.get(href[1:]) if href.startswith("#") else None
-                if item:
-                    token.attrs = {"href": href, "class": "citation", "data-ref": item.ref,
-                                   "title": f"К источнику {item.ref}"}
-                elif not href.startswith(("https://", "http://")):
-                    token.attrs = {}
-                else:
-                    token.attrSet("target", "_blank")
-                    token.attrSet("rel", "noopener noreferrer")
-        parts.append(f'<section id="{escape(section.id)}"><h2>{escape(section.title)}</h2>')
+                if token.type == "link_open":
+                    token.attrs = _link_attrs(token.attrGet("href"), citations)
+        parts.append(f'<section id="{escape(section.id)}"><h2>{escape(citations.text(section.title))}</h2>')
         parts.append(md.renderer.render(tokens, md.options, {}))
         parts.append("</section>")
+    if citations.papers or citations.messages:
+        parts.append(_sources(citations, chat_link))
     parts.append("</article>")
-    return "\n".join(parts), fragments
+    return "\n".join(parts)
 
 
 def fragment_html(version, source, *, demo=False):
-    """For the chat panel, data-ref identifies a message and href its exact excerpt."""
-    return _render(version, cache(source), demo)[0]
+    """Bind CITATION_JS once in a host panel. Chat links carry the exact data-anchor."""
+    return _render(version, source, demo)
 
 
-def _quotes(report):
-    # A saved Fragment has no q flag. An explicit quote can equal the full text.
-    for section in report.sections:
-        for tag in TAG.finditer(section.body):
-            if tag[0] == "<src":
-                _, refs, quote = _opening(section.body, tag.end())
-                if quote is not None:
-                    yield refs[0], quote
-
-
-def _sources(fragments, source, report, chat_link):
-    if not fragments:
-        return ""
-    items = []
-    quoted = set(_quotes(report))
-    for anchor, item in fragments.items():
-        full, exchange = source(item.ref)
-        role = next((role for ref, role, _ in exchange if ref == item.ref), None)
-        who = {"user": "Пользователь", "assistant": "Ассистент"}.get(role, "Материал")
-        if role == "assistant" and getattr(exchange, "replaced_by", None):
-            who += " · ответ заменён на " + exchange.replaced_by
-        text = item.text
-        if len(text) > 450 and text == full and (item.ref, text) not in quoted:
-            who += f" · весь источник — {token_label(text, None)}"
-            text = text[:400].rstrip() + "…"
-        link = chat_link(item.ref) if chat_link and item.ref.startswith("s") else None
-        back = (f' · <a href="{escape(link)}" target="_blank" rel="noopener noreferrer">'
-                'К сообщению в чате</a>') if link else ""
-        items.append(f'<li id="{anchor}" tabindex="-1"><strong>{item.ref}</strong> · {escape(who)}{back}'
-                     f'<p>{escape(text)}</p></li>')
-    return '<section id="sources"><h2>Источники</h2><ol>' + "".join(items) + '</ol></section>'
+def _sources(citations, chat_link):
+    parts = ['<div id="sources">']
+    if citations.papers:
+        parts.append('<h2>Литература</h2><ol>')
+        for ref, n in citations.papers.items():
+            before, title, url, after = citations.paper(ref)
+            link = (f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
+                    f'{escape(title)}</a>') if url else escape(title)
+            parts.append(f'<li id="paper-{n}" tabindex="-1"><strong>[{n}]</strong> '
+                         f'{escape(before)}{link}{escape(after)}')
+            if quotes := citations.quotes.get(ref):
+                parts.append(f'<details><summary>Цитируемые места ({len(quotes)})</summary>')
+                for i, quote in quotes:
+                    parts.append(f'<p id="quote-{i}">{escape(quote)} '
+                                 f'<a href="#cite-{i}" aria-label="Вернуться к тексту">↩</a></p>')
+                parts.append('</details>')
+            parts.append('</li>')
+        parts.append('</ol>')
+    if citations.messages:
+        parts.append('<h2>Из разговора</h2><ol>')
+        for ref, n in citations.messages.items():
+            who, text = citations.message(ref)
+            link = chat_link(ref) if chat_link else None
+            back = ""
+            if link and (link.startswith("/") and not link.startswith("//") or http_url(link)):
+                back = (f' · <a href="{escape(link)}" target="_blank" rel="noopener noreferrer">'
+                        'К сообщению в чате</a>')
+            parts.append(f'<li id="message-{n}" tabindex="-1"><strong>{escape(who)}</strong>{back}'
+                         f'<p>{escape(text)}</p></li>')
+        parts.append('</ol>')
+    return "".join(parts) + "</div>"
 
 
 def _local(created):
-    time = datetime.fromisoformat(created)
-    if time.tzinfo is None:  # SQLite CURRENT_TIMESTAMP is UTC.
-        time = time.replace(tzinfo=timezone.utc)
-    return time.astimezone().strftime("%d.%m.%Y %H:%M")
+    return local_time(created).strftime("%d.%m.%Y %H:%M")
 
 
-def _versions(history, current):
+def _versions(history, current, source):
     links = []
     for v in reversed(history):
         selected = ' aria-current="page"' if v.number == current else ""
         cost = f"{v.cost_rub:.2f}".replace(".", ",")
-        change = re.sub(r"\[sec-\d+\]\s*", "", v.change)
-        causes = " · ".join(escape(ref) for ref in v.triggers)
+        change = reader_text(v.change, source)
+        causes = f"Реплик: {len(v.triggers)}" if v.triggers else ""
         links.append(f'<a href="?version={v.number}"{selected}><b>Версия {v.number}</b>'
                      f'<small>{_local(v.created)}</small>{escape(change)}'
                      f'<small>{causes + " · " if causes else ""}{cost} ₽</small></a>')
@@ -116,9 +128,9 @@ def _versions(history, current):
 def page_html(version, history, source, *, demo=False, chat_link=None):
     """Standalone snapshot. History is ordered from the earliest to the latest version."""
     source = cache(source)
-    article, fragments = _render(version, source, demo)
+    article = _render(version, source, demo, chat_link)
     number = version.number
-    title = escape(version.report.title)
+    title = escape(reader_text(version.report.title, source))
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -129,8 +141,7 @@ def page_html(version, history, source, *, demo=False, chat_link=None):
 <div class="layout"><main>
 <div class="meta">Версия {number} · {_local(version.created)}</div>
 {article}
-{_sources(fragments, source, version.report, chat_link)}
-</main>{_versions(history, number)}</div></body></html>"""
+</main>{_versions(history, number, source)}</div><script>{CITATION_JS}</script></body></html>"""
 
 
 _STYLE = """
@@ -181,7 +192,10 @@ nav [aria-current] b,#sources strong{color:#5045ca}
 #sources ol{list-style:none;padding:0;font-size:.9em}
 #sources li{padding:.8em 0;color:#62677d;scroll-margin-top:2em}
 #sources p{white-space:pre-wrap;margin:.2em 0;color:#34374b}
-#sources :target{background:#fff5cb;outline:6px solid #fff5cb}
+#sources summary{cursor:pointer;color:#5045ca;font-weight:600;margin-top:.4em}
+#sources details p{padding:.5em 1em;margin:.4em 0;border-left:3px solid #c6c1ff}
+#sources :target,.citation:target{background:#f2f1ff;outline:4px solid #f2f1ff}
+#sources .highlight{background:#fff5cb;border-color:#e0ac30}
 @media screen and (max-width:850px){
  .layout{display:block;padding:28px 0}
  nav{margin-top:2em;position:static;max-height:none}
@@ -212,7 +226,8 @@ nav [aria-current] b,#sources strong{color:#5045ca}
  td,th{padding:.5em}
  #sources{margin-top:16pt;break-inside:avoid}
  #sources li{padding:.45em 0}
- #sources :target{background:none;outline:none}
+ details::details-content{content-visibility:visible}
+ #sources :target,#sources .highlight,.citation:target{background:none;outline:none}
  p{orphans:3;widows:3}
 }
 """
