@@ -145,6 +145,42 @@ def install(app):
 
     history.install(routes)
 
+    @routes.get("/knit/saved/{thread}")
+    async def saved_chat(thread: str):
+        """Read a saved conversation without a socket, even during reconnection."""
+        from markdown_it import MarkdownIt
+        from .sidebar import session_for
+        from .cite import chat_text
+        from .chat_progress import current
+        md = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
+        with closing(Store()) as store:
+            number = session_for(store, thread)
+            if number is None:
+                raise HTTPException(404)
+            parts = []
+            for _, role, text in store.history(number):
+                if role == "assistant":
+                    parts.append("<section><b>Knit</b>" + md.render(chat_text(text, store)) + "</section>")
+                else:
+                    parts.append('<p class="user">' + escape(text) + "</p>")
+            if state := current(store.book, number):
+                parts.append('<p role="status">' + escape(state) + "</p>")
+        url = "/thread/" + quote(thread, safe="")
+        return HTMLResponse("""<!doctype html><html lang="ru"><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Сохранённые ответы · Knit</title><style>
+            :root{color-scheme:light dark}body{max-width:760px;margin:auto;padding:20px;
+            font:16px/1.6 system-ui;overflow-wrap:anywhere}a,b{color:light-dark(#4b44bb,#b5b0ff)}
+            header{display:flex;justify-content:space-between;align-items:center}
+            .user{white-space:pre-wrap;background:light-dark(#efeff7,#353541);width:fit-content;
+            max-width:80%;margin:2em 0 1em auto;padding:10px 18px;border-radius:20px}
+            section,pre{overflow:auto}td,th{padding:8px;border:1px solid #8886}
+            table{border-collapse:collapse}</style><header><b>Knit · Сохранённые ответы</b>"""
+            + f'<a href="{url}">Вернуться в чат</a></header>' + "".join(parts) + "</html>",
+            headers={"Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+                     "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; "
+                                               "frame-ancestors 'none'; base-uri 'none'"})
+
     @routes.get("/knit/spending")
     async def spending(thread: str = ""):
         from .sidebar import session_for

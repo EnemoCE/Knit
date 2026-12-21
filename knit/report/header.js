@@ -400,3 +400,22 @@
   document.addEventListener("visibilitychange",()=>{ if(!document.hidden) sync(); });
   setInterval(()=>sync(),3000);
 })();
+
+// Let a reader open the private, server-rendered transcript if the socket stalls.
+(() => {
+  const link = document.createElement('a');
+  link.textContent = 'Чат загружается · Открыть сохранённые ответы';
+  link.style.cssText = 'position:fixed;bottom:16%;left:50%;transform:translateX(-50%);z-index:101;background:#554bd8;color:white;border-radius:14px;padding:12px 18px;text-align:center';
+  let last, since;
+  setInterval(() => {
+    const thread = location.pathname.match(/^\/thread\/([^/]+)$/)?.[1];
+    if (thread !== last || !thread || document.querySelector('[data-step-type="user_message"],#chat-input')) {
+      last = thread;
+      since = Date.now();
+      link.remove();
+    } else if (Date.now() - since >= 6000 && !link.isConnected) {
+      link.href = '/knit/saved/' + thread;
+      document.body.append(link);
+    }
+  }, 1000);
+})();

@@ -107,6 +107,19 @@ class ReportPage(unittest.TestCase):
         self.assertTrue(fragment["url"].startswith("/thread/chat#knit-"))
         self.assertEqual(len(fragment["exchange"]),2)
 
+    def test_saved_chat_is_read_only_scoped_and_escaped(self):
+        with closing(Store()) as store:
+            store.ask(1, "<script>alert(1)</script>")
+            store.local_reply(1, '<img src="https://invalid">')
+        with closing(Store(book="other")) as store:
+            store.new_session("private")
+        r = self.client.get("/knit/saved/chat")
+        self.assertIn("Есть данные", r.text)
+        self.assertNotIn("<script>", r.text)
+        self.assertNotIn("<img", r.text)
+        self.assertEqual(r.headers["cache-control"],"no-store")
+        self.assertEqual(self.client.get("/knit/saved/private").status_code,404)
+
     def test_downloads(self):
         for fmt, expected in (("md","↗"),("tags","<src")):
             r = self.client.get(f"/report/local/1?format={fmt}")

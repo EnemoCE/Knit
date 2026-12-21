@@ -16,7 +16,7 @@ if __package__ != "knit.report":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
-from knit.report import spend, accounts
+from knit.report import spend, accounts, chat_progress
 from knit.report import report_queue, model_options, bibliography, settings, reports
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.cite import chat_text
@@ -101,20 +101,46 @@ async def start():
         await model_options.show_settings(store)
 
 
-@cl.on_chat_resume
-async def resume(thread):
-    refresh_citations()
-    number = thread["metadata"]["number"]
+async def resumed_actions(thread):
+    if thread["metadata"].get("pending_ref"):
+        from knit.report.sidebar import refresh_pending
+        thread = await refresh_pending(thread)
+        if not thread:
+            return
+    if cl.context.session.thread_id != thread["id"]:
+        return
     with closing(Store()) as store:
-        store.report_id = reports.for_session(store,number) or store.book
-        await model_options.refresh_catalog()
-        await model_options.show_settings(store)
-        last = store.history(number)[-2:]
-        if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
-            steps = thread["steps"]
+        last = store.history(thread["metadata"]["number"])[-2:]
+        steps = thread["steps"]
+        if (len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None
+                and steps and steps[-1]["type"] == "assistant_message"):
             i = max(i for i, step in enumerate(steps) if step["type"] == "user_message")
             await offer_regeneration(last[-1][0], steps[-1]["id"],
                                      [step["id"] for step in steps[i+1:] if step["type"] == "tool"])
+
+
+async def resume_after_load(thread):
+    # Chainlit publishes the saved messages only after the resume callback returns.
+    await asyncio.sleep(0)
+    if cl.context.session.thread_id != thread["id"]:
+        return
+    actions = asyncio.create_task(resumed_actions(thread))
+    try:
+        await model_options.refresh_catalog()
+        if cl.context.session.thread_id == thread["id"]:
+            with closing(Store()) as store:
+                store.report_id = reports.for_session(store,thread["metadata"]["number"]) or store.book
+                await model_options.show_settings(store)
+    finally:
+        await actions
+
+
+@cl.on_chat_resume
+async def resume(thread):
+    refresh_citations()
+    task = asyncio.create_task(resume_after_load(thread))
+    title_tasks.add(task)
+    task.add_done_callback(title_tasks.discard)
 
 
 @cl.action_callback("regenerate")
@@ -143,23 +169,35 @@ async def respond(store, session, ref, client, previous=None):
 
     async def show_tool(name, args, result):
         nonlocal group
+        progress.tool(name, result)
         title, text = await asyncio.to_thread(tool_content, name, args, result, client.model_name)
         async with publishing:
             if group is None:
                 group = cl.Step(name=WORK_LABEL, type="tool", default_open=False, icon="list")
+                group.parent_id = None
                 await group.send()
                 steps.append(group.id)
             async with cl.Step(name=title, type="tool", parent_id=group.id, default_open=False) as step:
                 step.output = text
                 steps.append(step.id)
 
+    # Chainlit normally attaches these to a transient callback step. Restored
+    # threads lack that parent and would silently drop the stream and final answer.
     reply = cl.Message(content="")
+    indicator = cl.Message(content="")
+    indicator.parent_id = reply.parent_id = None
+
+    async def stream(chunk):
+        progress.writing = True
+        await reply.stream_token(chunk)
+
     try:
-        address, error = await answer(store, session, ref, client, reply.stream_token,
-                                      papers=Sources(enabled=settings.sources_read(model_options.storage(store)),
-                                                     model=client.model_name),
-                                      show=show_tool,
-                                      replace_ref=previous.payload["ref"] if previous else None)
+        async with chat_progress.track(store.book, session, indicator) as progress:
+            address, error = await answer(
+                store, session, ref, client, stream,
+                papers=Sources(enabled=settings.sources_read(model_options.storage(store)),
+                               model=client.model_name),
+                show=show_tool, replace_ref=previous.payload["ref"] if previous else None)
     except spend.BudgetReached as exc:
         await cl.Message(content=spend.message(exc)).send()
         return
@@ -230,6 +268,9 @@ async def on_message(message):
         fresh = session is None
         if fresh:
             session = store.new_session(thread_id)
+        if chat_progress.duplicate(store, session, message.content, files):
+            await message.remove()
+            return
         previous = cl.user_session.get("regenerate")
         if previous:
             await previous.remove()
