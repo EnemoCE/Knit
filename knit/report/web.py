@@ -140,6 +140,8 @@ def install(app):
             raise HTTPException(403)
 
     routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
+    from . import nav
+    nav.install(routes)
 
     history.install(routes)
 

@@ -8,9 +8,9 @@ from .markup import escape_source
 
 SOURCE = "Принятые выводы и заметки"
 KINDS = {"observation": "Наблюдение пользователя", "idea": "Идея пользователя",
-         "finding": "Вывод модели, принят пользователем"}
+         "decision": "Решение пользователя", "finding": "Вывод модели, принят пользователем"}
 NOTE = dict(type="function", function=dict(name="note", parameters=dict(type="object", properties={
-    "text": {"type": "string"}, "kind": {"type": "string", "enum": ["observation", "idea"]}},
+    "text": {"type": "string"}, "kind": {"type": "string", "enum": ["observation", "idea", "decision"]}},
     required=["text", "kind"], additionalProperties=False)))
 REQUEST = re.compile(
     r"^\s*(?:(?:пожалуйста|давай|и ещё|please)[, ]+)*"
@@ -19,24 +19,55 @@ REQUEST = re.compile(
     r"remember|save|note)\b", re.I)
 
 
+def report_key(store):
+    # A note may be made before the first publication or with reporting off.
+    return getattr(store, "report_id", store.book) or ""
+
+
 def setup(store):
-    store.db.execute("""CREATE TABLE IF NOT EXISTS claims(
-        id INTEGER PRIMARY KEY, book TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
-        author TEXT NOT NULL, status TEXT NOT NULL, refs TEXT NOT NULL,
-        section TEXT, version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
-        updated TEXT DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(book,kind,text),
-        CHECK (status IN ('proposed','accepted','rejected')),
-        CHECK ((kind='finding' AND author='model' AND section IS NOT NULL AND version IS NOT NULL)
-            OR (kind IN ('idea','observation') AND author='user')))""")
+    """Upgrade the original table without committing a caller's version transaction."""
+    db = store.db
+    columns = {row[1] for row in db.execute("PRAGMA table_info(claims)")}
+    if "report_id" in columns:
+        return
+    db.execute("SAVEPOINT claims_schema")
+    try:
+        if columns:
+            db.execute("ALTER TABLE claims RENAME TO claims_legacy")
+        db.execute("""CREATE TABLE IF NOT EXISTS claims(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT NOT NULL, report_id TEXT NOT NULL,
+            kind TEXT NOT NULL, text TEXT NOT NULL, author TEXT NOT NULL, status TEXT NOT NULL,
+            refs TEXT NOT NULL, section TEXT, version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(book,report_id,kind,text),
+            CHECK (status IN ('proposed','accepted','rejected')),
+            CHECK ((kind='finding' AND author='model' AND section IS NOT NULL AND version IS NOT NULL)
+                OR (kind IN ('idea','observation','decision') AND author='user')))""")
+        if columns:
+            db.execute("""INSERT INTO claims
+                SELECT id,book,book,kind,text,author,status,refs,section,version,created,updated
+                FROM claims_legacy""")
+            db.execute("DROP TABLE claims_legacy")
+    except Exception:
+        db.execute("ROLLBACK TO claims_schema")
+        raise
+    finally:
+        db.execute("RELEASE claims_schema")
 
 
-def rows(store, status="accepted"):
+def withdraw_after(store, report_id, number):
+    """Remove only unreviewed suggestions from superseded versions of this report."""
     setup(store)
-    columns = ("id", "kind", "text", "author", "status", "refs", "section", "version", "created", "updated")
+    store.db.execute("""DELETE FROM claims WHERE book=? AND report_id=? AND kind='finding'
+        AND status='proposed' AND version>?""", (store.book, report_id, number))
+
+
+def rows(store, status="accepted", *, report_id=None):
+    setup(store)
+    columns = ("id", "report_id", "kind", "text", "author", "status", "refs", "section", "version", "created", "updated")
     result = []
-    for values in store.db.execute("""SELECT id,kind,text,author,status,refs,section,version,created,updated
-            FROM claims WHERE book=? AND status=? ORDER BY id""", (store.book, status)):
+    for values in store.db.execute("""SELECT id,report_id,kind,text,author,status,refs,section,version,created,updated
+            FROM claims WHERE book=? AND status=? AND (? IS NULL OR report_id=?) ORDER BY id""",
+            (store.book, status, report_id, report_id)):
         item = dict(zip(columns, values))
         item["refs"] = json.loads(item["refs"])
         result.append(item)
@@ -58,8 +89,8 @@ def mirror(store):
 
 
 def note(store, user_ref, text, kind):
-    if kind not in ("observation", "idea") or not isinstance(text, str) or not text.strip():
-        raise ValueError("Нужны идея или наблюдение и дословный текст.")
+    if kind not in ("observation", "idea", "decision") or not isinstance(text, str) or not text.strip():
+        raise ValueError("Укажите вид записи и дословный текст.")
     row = store.db.execute("SELECT text FROM chat_messages WHERE book=? AND ref=? AND role='user'",
                            (store.book, user_ref)).fetchone()
     request = REQUEST.match(row[0]) if row else None
@@ -70,13 +101,14 @@ def note(store, user_ref, text, kind):
         raise ValueError("Используйте дословную формулировку из реплики пользователя.")
     setup(store)
     refs = json.dumps([user_ref])
+    report_id = report_key(store)
     with store.db:
-        store.db.execute("""INSERT INTO claims(book,kind,text,author,status,refs)
-            VALUES(?,?,?,'user','accepted',?) ON CONFLICT(book,kind,text) DO UPDATE SET
+        store.db.execute("""INSERT INTO claims(book,report_id,kind,text,author,status,refs)
+            VALUES(?,?,?,?,'user','accepted',?) ON CONFLICT(book,report_id,kind,text) DO UPDATE SET
             status='accepted', refs=excluded.refs, updated=CURRENT_TIMESTAMP
-            WHERE claims.status='rejected' AND excluded.refs!=claims.refs""", (store.book, kind, text, refs))
-        number, status = store.db.execute("SELECT id,status FROM claims WHERE book=? AND kind=? AND text=?",
-                                          (store.book, kind, text)).fetchone()
+            WHERE claims.status='rejected' AND excluded.refs!=claims.refs""", (store.book, report_id, kind, text, refs))
+        number, status = store.db.execute("SELECT id,status FROM claims WHERE book=? AND report_id=? AND kind=? AND text=?",
+                                          (store.book, report_id, kind, text)).fetchone()
     if status != "accepted":
         raise ValueError("Заметка уже отозвана.")
     mirror(store)
@@ -98,8 +130,15 @@ def context(store, limit=12):
 
 
 def editor_notes(store, triggers):
-    return [f"[заметка пользователя: {escape_source(line(item))} ({item['refs'][0]})]"
-            for item in rows(store) if item["author"] == "user" and item["refs"][0] in triggers]
+    notes = []
+    for item in rows(store):
+        if item["author"] != "user" or item["refs"][0] not in triggers:
+            continue
+        decision = item["kind"] == "decision"
+        label = "решение" if decision else "заметка"
+        body = " ".join(item["text"].splitlines()) if decision else line(item)
+        notes.append(f"[{label} пользователя: {escape_source(body)} ({item['refs'][0]})]")
+    return notes
 
 
 def panel(store):

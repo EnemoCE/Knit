@@ -36,7 +36,7 @@ def setup_sidebar():
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
     script = "\n".join(
         Path(__file__).with_name(filename).read_text(encoding="utf-8")
-        for filename in ("collapse.js","findings.js","header.js"))
+        for filename in ("collapse.js","findings.js","nav.js","header.js"))
     if accounts.enabled():
         script += "\n" + (Path(__file__).parent / "accounts" / "nav.js").read_text(encoding="utf-8")
     (public / "knit-header.js").write_text(script, encoding="utf-8")
@@ -92,7 +92,8 @@ def tool_content(name, args, result, model=None):
     if name == "note":
         if result.get("error"):
             return "Заметка не сохранена", result["message"]
-        return "Сохранено в памяти", "Идея пользователя" if result["kind"] == "idea" else "Наблюдение пользователя"
+        from .claims import KINDS
+        return "Сохранено в памяти", KINDS[result["kind"]]
     if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
         if name == "search":

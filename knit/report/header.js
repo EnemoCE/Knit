@@ -213,6 +213,7 @@
     field.hidden=!state.enabled;
     panel.querySelector(".knit-actions").hidden=!state.enabled;
     updateFindings(state);
+    window.knitNav?.update(state, (action,data)=>{if(!inFlight) return sync(action,data)});
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) {
