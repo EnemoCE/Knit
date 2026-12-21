@@ -71,6 +71,49 @@ class PublicSite(unittest.TestCase):
                     self.fail("unauthorised websocket")
             self.assertEqual(exc.exception.code, 1008)
 
+    def test_teacher_signup_requires_single_use_invite(self):
+        c = self.client
+        self.assertIn('href="/teacher"', c.get("/login").text)
+        self.assertIn('Регистрация преподавателя', c.get("/teacher").text)
+        password = secrets.token_urlsafe(20)
+        self.assertTrue(self.index.bootstrap(password))
+        reset = self.index.request(ADMIN, "recover")
+        email = "teacher@example.test"
+        token = self.index.request(email, "invite")
+
+        def submit(invitation):
+            return c.post("/teacher", data=dict(invitation=invitation, password=password, confirm_password=password)).text
+
+        for value in (reset, "", "https://foreign.test/reset#" + token):
+            self.assertIn("Проверьте пароль", submit(value))
+            self.assertIsNone(self.index.login(email, password))
+        self.assertIn("Аккаунт создан", submit(SITE+"/reset#"+token))
+        self.assertNotIn(token, submit(token))
+        self.assertIn("Проверьте пароль", submit(token))
+        subject = self.index.login(email, password)
+        self.assertFalse(self.index.lookup(subject).admin)
+        other = self.index.request("another@example.test", "invite")
+        self.assertIn("Аккаунт создан", submit(other))
+        self.assertEqual(c.get("/register").status_code, 404)
+
+    def test_password_confirmation_and_visibility(self):
+        c = self.client
+        with patch.dict(os.environ, KNIT_REGISTRATION="open"):
+            for path in ("/teacher", "/reset", "/register", "/login", "/verify"):
+                body = c.get(path).text
+                self.assertIn('id="show-password" type="button"', body)
+                self.assertEqual('name="confirm_password"' in body, path not in ("/login", "/verify"))
+        password = secrets.token_urlsafe(20)
+        token = self.index.request("reader@example.test", "invite")
+        data = dict(token=token, password=password)
+        for extra in ({}, {"confirm_password":password+"!"}):
+            body = c.post("/reset", data={**data, **extra}).text
+            self.assertIn("Пароли не совпадают", body)
+            self.assertNotIn(password, body)
+            self.assertNotIn(token, body)
+        self.assertIn("Пароль сохранён", c.post("/reset", data={**data, "confirm_password":password}).text)
+        self.assertIsNotNone(self.index.login("reader@example.test", password))
+
     def test_local_and_explicit_open(self):
         self.assertEqual(self.client.get("/login", headers={"host":"localhost:8000",
                                                           "origin":"http://localhost:8000"}).status_code,200)

@@ -23,7 +23,7 @@ from . import budget, Accounts, _session, email_address, owner, password_ok
 from .. import dashboard
 from ..store import Store
 
-PUBLIC = {"/login", "/register", "/recover", "/verify", "/reset"}
+PUBLIC = {"/teacher", "/login", "/register", "/recover", "/verify", "/reset"}
 NOTICE = "Если адрес подходит, мы отправим письмо со ссылкой. Ссылка действует один час."
 LABELS = {"register": "Подтвердить почту", "recover": "Сменить пароль", "invite": "Создать пароль"}
 
@@ -117,6 +117,31 @@ def page(title, html, *, wide=False, fragment=False):
         field.value=location.hash.slice(1);
         history.replaceState(null,'',location.pathname);
         </script>"""
+    if 'name="password"' in html:
+        script += f'<script nonce="{nonce}">' + """
+        const password = document.querySelector('[name=password]');
+        const repeat = document.querySelector('[name=confirm_password]');
+        const toggle = document.querySelector('#show-password');
+        toggle.addEventListener('click', () => {
+            const show = password.type === 'password';
+            for (const field of [password, repeat]) {
+                if (field) field.type = show ? 'text' : 'password';
+            }
+            toggle.textContent = show ? 'Скрыть пароль' : 'Показать пароль';
+            toggle.setAttribute('aria-pressed', String(show));
+        });
+        if (repeat) {
+            const check = () => repeat.setCustomValidity(
+                repeat.value && repeat.value !== password.value ? 'Пароли не совпадают' : ''
+            );
+            password.addEventListener('input', check);
+            repeat.addEventListener('input', check);
+            password.form.addEventListener('submit', event => {
+                check();
+                if (!repeat.reportValidity()) event.preventDefault();
+            });
+        }
+        </script>"""
     return HTMLResponse(f"""<!doctype html><html lang="ru"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Knit</title>
     <style>body{{margin:0;background:#f7f8fb;color:#242638;font:16px/1.5 system-ui}}
@@ -128,6 +153,11 @@ def page(title, html, *, wide=False, fragment=False):
     input,button{{font:inherit;border:1px solid #d5d7e3;border-radius:10px;padding:10px 12px;box-sizing:border-box}}
     button{{background:#554bd8;color:white;border:0;cursor:pointer}}td,th{{text-align:left;
     padding:12px;border-bottom:1px solid #e4e6f0}}td button{{font-size:13px;padding:5px}}
+    #show-password{{color:#5146c9;background:transparent;padding:5px 0;margin-left:auto;font-size:14px}}
+    #show-password:hover{{text-decoration:underline}}
+    .teacher{{display:block;margin-top:22px;border:1px solid #554bd8;border-radius:10px;
+    color:#463abf;font-weight:600;text-align:center;padding:11px;text-decoration:none}}
+    .teacher:hover,.teacher:focus-visible{{background:#eeedff}}
     small{{color:#5d6177}}table{{border-collapse:collapse}}</style>
     <main><strong>Knit</strong><h1>{title}</h1>{html}</main>{script}</html>""",
     headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
@@ -143,23 +173,48 @@ def navigation():
     return f'<nav><a href="/login">Войти</a>{register}<a href="/recover">Забыли пароль?</a></nav>'
 
 
+def password_fields(path):
+    creating = path in ("/register", "/teacher", "/reset")
+    label = "Новый пароль" if creating else "Пароль"
+    if path == "/verify":
+        label = "Пароль из формы регистрации"
+    purpose = "new-password" if creating else "current-password"
+    field = f"""<label>{label}<input type="password" name="password" required
+        autocomplete="{purpose}" minlength="12" maxlength="256"></label>"""
+    if creating:
+        field += """<label>Повторите пароль<input type="password" name="confirm_password"
+            autocomplete="new-password" required minlength="12" maxlength="256"></label>"""
+    return field + """<small>От 12 до 256 символов</small>
+        <button id="show-password" type="button" aria-pressed="false">Показать пароль</button>
+        <div style="width:100%;height:0"></div>"""
+
+
 def form(path, notice=""):
+    if path == "/teacher":
+        return page("Регистрация преподавателя", f"""
+            <p>Сообщите организатору свою почту и получите приглашение. Вставьте ссылку или код из него и придумайте пароль.</p>
+            <p role="status">{escape(notice)}</p>
+            <form method="post" action="/teacher">
+            <label>Ссылка или код приглашения<input name="invitation" autocomplete="off"
+            autocapitalize="none" spellcheck="false" maxlength="1024" required></label>
+            {password_fields(path)}
+            <button>Зарегистрироваться</button></form>
+            <nav><a href="/login">Уже есть аккаунт? Войти</a></nav>""")
     title = {"/login": "Войти", "/register": "Создать аккаунт", "/recover": "Восстановить доступ",
              "/verify": "Подтвердить почту", "/reset": "Задать новый пароль"}[path]
     fragment = path in ("/verify", "/reset")
     fields = '<input type="hidden" name="token">' if fragment else EMAIL
     if path != "/recover":
-        label = "Пароль из формы регистрации" if path == "/verify" else "Пароль"
-        autocomplete = "new-password" if path in ("/register", "/reset") else "current-password"
-        fields += f"""<label>{label}<input type="password" name="password" required
-                    autocomplete="{autocomplete}" minlength="12" maxlength="256"></label>
-                    <small>От 12 до 256 символов</small>"""
+        fields += password_fields(path)
+    teacher = ('<a class="teacher" href="/teacher">Регистрация преподавателя</a>'
+               if path == "/login" and not site.registration_open() else "")
     return page(title, f'<p>{notice}</p><form method="post" action="{path}">{fields}'
-                f'<button>{title}</button></form>{navigation()}', fragment=fragment)
+                f'<button>{title}</button></form>{teacher}{navigation()}', fragment=fragment)
 
 
 def admin_page(accounts, admin):
-    body = ('<form method="post">' + EMAIL + '<button name="action" value="invite">Пригласить</button>'
+    body = ('<h2>Пригласить преподавателя</h2>'
+            '<form method="post">' + EMAIL + '<button name="action" value="invite">Пригласить</button>'
             '</form><table><tr><th>Почта</th><th>Подтверждена</th><th>Создан</th>'
             '<th>Вход</th><th>Чаты</th><th>Расходы</th><th>Лимит, ₽</th><th>Управление</th></tr>')
     for row in accounts.users():
@@ -194,10 +249,13 @@ def admin_page(accounts, admin):
         <input type="hidden" name="email" value="{escape(row['email'])}">{buttons}</form></td></tr>"""
     body += '</table><small>Пустое поле возвращает лимит по умолчанию. Ноль отключает платные запросы.</small><nav><a href="/">К чатам</a><a href="/dashboard">Моя статистика</a></nav>'
     if accounts.demo:
-        body += ("<h2>Письма для локальной проверки</h2>"
-                 "<p>Для сброса пароля без SMTP используйте локальную консоль сервера.</p>")
+        body += ("<h2>Приглашения</h2>"
+                 "<p>Передайте каждому участнику только его ссылку. Она действует один час. "
+                 "Письма автоматически не отправляются.</p>")
         for email, action, link in accounts.links():
             body += f'<a href="{escape(link)}">{escape(email)} · {LABELS[action]}</a>'
+            if action == "invite":
+                body += f'<input aria-label="Ссылка для {escape(email)}" readonly value="{escape(link)}">'
     return page("Пользователи", body, wide=True)
 
 
@@ -240,6 +298,17 @@ def install(app):
         address = site.client_address(request)
         if not accounts.limit(address, email or address, action):
             return Response("Слишком много попыток. Попробуйте через 15 минут.", status_code=429)
+        if path in ("/teacher", "/register", "/reset") and password != data.get("confirm_password"):
+            return form(path, "Пароли не совпадают. Если вы перешли по ссылке, откройте её ещё раз.")
+        if path == "/teacher":
+            invitation = str(data.get("invitation", "")).strip()
+            base = site.public() or str(request.base_url).rstrip("/")
+            token = invitation.removeprefix(base + "/reset#")
+            async with hashes:
+                valid = await asyncio.to_thread(accounts.activate, token, password, purpose="invite")
+            if valid:
+                return form("/login", "Аккаунт создан. Войдите с почтой, на которую вас пригласили.")
+            return form(path, "Проверьте пароль и приглашение. Ссылка одноразовая и действует один час.")
         if path in ("/verify", "/reset"):
             async with hashes:
                 valid = await asyncio.to_thread(accounts.activate, str(data.get("token", "")), password)

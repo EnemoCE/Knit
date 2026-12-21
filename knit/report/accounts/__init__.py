@@ -159,14 +159,16 @@ class Accounts:
                        (digest, row["uid"], action, candidate, now + TTL))
         return token
 
-    def activate(self, token, password):
+    def activate(self, token, password, *, purpose=None):
         if len(token) != 43 or not password_ok(password):
             return False
         key = _digest(token)
         with self.db() as db:
             row = db.execute("""SELECT * FROM tickets WHERE digest=? AND expires>?""",
                              (key, int(time.time()))).fetchone()
-            if not row or (row["purpose"] == "register" and not registration_open()):
+            if not row or (purpose and row["purpose"] != purpose):
+                return False
+            if row["purpose"] == "register" and not registration_open():
                 return False
             hashed = _hash(password, row["candidate"])
             if row["candidate"] and not secrets.compare_digest(hashed, row["candidate"]):

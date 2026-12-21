@@ -69,7 +69,7 @@ class AccountsTest(unittest.TestCase):
     def setup_users(self):
         self.assertTrue(self.index.bootstrap(PASSWORD))
         self.login(self.admin, ADMIN)
-        self.reader.post("/register", data={"email": EMAIL, "password": PASSWORD})
+        self.reader.post("/register", data={"email": EMAIL, "password": PASSWORD, "confirm_password": PASSWORD})
         _, _, link = self.index.links()[0]
         self.assertIn(link, self.admin.get("/admin").text)
         self.assertIn("Теперь можно", self.reader.post("/verify", data={
@@ -139,7 +139,7 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(self.reader.get("/threads", headers={"cookie": "access_token=invalid"}).status_code, 401)
 
     def test_registration_verification_reset_revocation_and_salt(self):
-        args = dict(email=EMAIL, password=PASSWORD)
+        args = dict(email=EMAIL, password=PASSWORD, confirm_password=PASSWORD)
         with self.assertLogs("knit.report.accounts", "INFO") as logs:
             new = self.reader.post("/register", data=args)
         token = self.index.links()[0][2].split("#")[1]
@@ -209,7 +209,7 @@ class AccountsTest(unittest.TestCase):
                 patch("knit.report.accounts.views.smtplib.SMTP") as smtp:
             self.index.demo = False
             self.assertFalse(self.index.bootstrap(PASSWORD))
-            self.reader.post("/register", data={"email": ADMIN, "password": PASSWORD})
+            self.reader.post("/register", data={"email": ADMIN, "password": PASSWORD, "confirm_password": PASSWORD})
             session = smtp.return_value
             session.starttls.assert_called_once()
             mail = session.send_message.call_args.args[0]
