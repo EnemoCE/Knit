@@ -19,7 +19,7 @@ from knit.report import journal, spend
 from knit.report.chat import PROMPT, answer, model_client
 from knit.report.papers import EuropePMC
 from knit.report.store import Store
-from .limits import Budget, StopRun, spent, unknown_reserve
+from .limits import Budget, StopRun, spent, unknown_reserve, missing_reserve
 from .preflight import quiet
 from .export import export
 
@@ -120,12 +120,16 @@ async def run(args):
     tok = tokenizer()
     with closing(Store(folder / "journal.sqlite", agenda["id"])) as store:
         db = store.db
+        # The editor and offline exporter can read while the chat logs a paid call.
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA busy_timeout=30000")
         db.execute("""CREATE TABLE IF NOT EXISTS exchanges(
             n INTEGER PRIMARY KEY, session INTEGER, ref TEXT, trace_id TEXT UNIQUE,
             started_ms INTEGER, done_ms INTEGER)""")
-        if args.max_rub <= preflight + reserve:
+        missing = sum(amount for amount, _ in missing_reserve(folder))
+        if args.max_rub <= preflight + reserve + missing:
             raise StopRun("Цена проверок и резерв исчерпали лимит прогона")
-        budget = Budget(db, args.max_rub - preflight - reserve, tok)
+        budget = Budget(db, args.max_rub - preflight - reserve - missing, tok)
         meta = dict(agenda_sha=hashlib.sha256(args.plan.read_bytes()).hexdigest(),
                     model=client.model_name, route=client.extra_body["provider"],
                     prompt_sha=hashlib.sha256(PROMPT.encode()).hexdigest(),
