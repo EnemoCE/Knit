@@ -71,6 +71,7 @@ def changes(versions, number):
 
 
 def excerpt(versions, anchor):
+    anchor = anchor.removeprefix("#")
     try:
         text, exchange = versions.open_source(anchor)
     except ValueError:
@@ -79,7 +80,22 @@ def excerpt(versions, anchor):
     if anchor.startswith("s"):
         ref = anchor.split(":")[0]
     url, step = message_link(versions,ref)
-    return dict(text=reader_text(text, versions.source),
+    role, body = next((role, body) for address, role, body in exchange if address == ref)
+    session = int(ref[1:].split(".")[0])
+    # Live Chainlit steps have transient IDs. Container order within the thread
+    # still matches visible journal entries, excluding superseded answers.
+    index = versions.db.execute("""
+        SELECT position FROM (
+            SELECT ref, row_number() OVER (ORDER BY num)-1 AS position FROM chat_messages m
+            WHERE book=? AND session=? AND NOT EXISTS (
+                SELECT 1 FROM chat_replacements r WHERE r.book=m.book AND r.old_ref=m.ref)
+        ) WHERE ref=?""", (versions.book, session, ref)).fetchone()
+    offset = 0
+    if anchor.startswith("s") and ":" in anchor:
+        url += "~" + anchor
+        offset = int(anchor.split(":")[1])
+    return dict(text=reader_text(text, versions.source), quote=text, ref=ref, role=role,
+                before=body[:offset], whole=text==body, index=index[0] if index else None,
                 exchange=[(address,role,reader_text(body, versions.source)) for address,role,body in exchange],
                 status=exchange.status, url=url, step=step)
 

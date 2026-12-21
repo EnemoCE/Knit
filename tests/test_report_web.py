@@ -114,6 +114,31 @@ class ReportPage(unittest.TestCase):
         self.assertFalse(self.client.get("/knit/status?thread=first").json()["suggest"])
         self.assertTrue(self.client.get("/knit/status?thread=second").json()["suggest"])
 
+    def test_quoted_chat_links_point_to_each_exact_range(self):
+        with closing(Store()) as store:
+            question = store.ask(1, "Пример 😀 с **двумя словами**.", [])
+            answer = store.local_reply(1, "Да, две    части.")
+            body = ('<src ref="s1.3" q="**двумя словами**">Пример</src> '
+                    '<src ref="s1.4" q="две    части">Ответ</src>')
+            v = Versions(store).save(Report("Отчёт", (Section("Обзор", body),)), "more", "", [question, answer])
+        for i, f in enumerate(v.fragments):
+            source = self.client.get("/knit/source", params={"anchor":f.anchor()}).json()
+            self.assertEqual(source["role"], ("user","assistant")[i])
+            self.assertEqual(source["quote"], f.text)
+            self.assertEqual(len(source["before"]), f.offset)
+            self.assertEqual(source["index"], i+2)
+            self.assertTrue(source["url"].endswith("~"+f.anchor()))
+            self.assertNotIn(f.text, source["url"])
+            for suffix in ("", "?panel=1"):
+                page = self.client.get("/report/local/3"+suffix).text
+                self.assertIn('href="'+source["url"]+'"', page)
+                self.assertIn('data-anchor="'+f.anchor()+'"', page)
+        with patch("knit.report.web.pdf_bytes",return_value=b"%PDF") as pdf:
+            self.client.get("/report/local/3?format=pdf")
+            printed = pdf.call_args.args[0]
+            self.assertIn('href="#message-1"', printed)
+            self.assertNotIn('/thread/chat', printed)
+
     def test_paper_numbering_panel_diff_and_copy(self):
         import re
         with closing(Store()) as store:
@@ -125,7 +150,8 @@ class ReportPage(unittest.TestCase):
                 "legacy","Обновлено по s1.2 и d1",["s1.2"])
         for suffix in ["", "?panel=1"]:
             page=self.client.get("/report/local/3"+suffix).text
-            self.assertEqual(page.count('href="#paper-1"'),2)
+            self.assertEqual(page.count('href="#paper-1"'),1)
+            self.assertEqual(page.count('href="#quote-1"'),1)
             self.assertEqual(page.count('id="paper-1"'),1)
             self.assertIn('href="https://doi.org/10.1234/42"',page)
             self.assertIn('data-quote="quote-1"',page)
