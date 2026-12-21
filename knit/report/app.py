@@ -92,6 +92,9 @@ async def show_tool(name, args, result):
         title = "Поиск: " + args.get("query", "")
         text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']}" for p in result)
                 if isinstance(result, list) else "")
+    elif not result.get("ref"):
+        title = "Не удалось открыть статью " + args.get("id", "")
+        text = ""
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
         text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")

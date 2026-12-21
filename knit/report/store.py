@@ -157,6 +157,9 @@ class Store:
 
     def save_paper(self, user_ref, paper):
         key = paper["id"]
+        # Another task may have saved the same article while this one awaited HTTP.
+        if existing := self.paper(key):
+            return existing
         name = "paper-" + key
         body = "\n".join(str(paper[k]) for k in ("title", "authors", "year", "journal",
                                                   "url", "abstract", "body") if paper.get(k))
