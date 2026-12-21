@@ -36,6 +36,13 @@ def update(store, values):
             if len(value) > 256 or value.startswith("sk-") or value == os.getenv("KNIT_API_KEY"):
                 raise ValueError("Введите идентификатор модели, не ключ.")
         settings.save(data, assistant, None if editor == FOLLOW else editor)
+    if "findings_enabled" in values:
+        data["findings_enabled"] = bool(values["findings_enabled"])
+    if "findings_count" in values:
+        count = values["findings_count"]
+        if type(count) not in (int, float) or not 1 <= count or not float(count).is_integer():
+            raise ValueError("Укажите положительное целое число выводов.")
+        data["findings_count"] = int(count)
     settings.widget_save(data, values)
     if "wishes" in values:
         wishes.save(store,data.pop("wishes",""),general=True)
@@ -76,7 +83,7 @@ def tab(store):
 
 async def show_settings(store):
     import chainlit as cl
-    from chainlit.input_widget import Select, Switch, Tab, Tags, TextInput
+    from chainlit.input_widget import NumberInput, Select, Switch, Tab, Tags, TextInput
     from .report_queue import preferences
 
     opts = preferences(store)
@@ -92,6 +99,10 @@ async def show_settings(store):
                description="После первого ответа Knit спросит, вести ли отчёт по этому разговору"),
         Select(id="batch", label="Частота обновления отчёта", items=choices, initial_value=initial,
                description="Реже — дешевле, но отчёт отстаёт от разговора"),
+        Switch(id="findings_enabled", label="Наблюдения и выводы в отчёте",
+               initial=data.get("findings_enabled", True)),
+        NumberInput(id="findings_count", label="Максимальное число выводов",
+                    initial=data.get("findings_count", 10)),
         TextInput(id="wishes",label="Пожелания ко всем отчётам",initial=wishes.read(store,general=True),multiline=True,
                   placeholder="Например, поясняй термины и выноси числа в таблицы")
     ])

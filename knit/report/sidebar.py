@@ -36,7 +36,7 @@ def setup_sidebar():
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
     script = "\n".join(
         Path(__file__).with_name(filename).read_text(encoding="utf-8")
-        for filename in ("collapse.js","header.js"))
+        for filename in ("collapse.js","findings.js","header.js"))
     if accounts.enabled():
         script += "\n" + (Path(__file__).parent / "accounts" / "nav.js").read_text(encoding="utf-8")
     (public / "knit-header.js").write_text(script, encoding="utf-8")
@@ -89,6 +89,10 @@ def thread(row, author=None):
 
 
 def tool_content(name, args, result, model=None):
+    if name == "note":
+        if result.get("error"):
+            return "Заметка не сохранена", result["message"]
+        return "Сохранено в памяти", "Идея пользователя" if result["kind"] == "idea" else "Наблюдение пользователя"
     if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
         if name == "search":
@@ -157,7 +161,7 @@ class History(BaseDataLayer):
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page')
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page','note')
                         ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
                     group = None

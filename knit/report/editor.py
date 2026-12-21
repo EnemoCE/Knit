@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal, spend, report_size
+from . import claims, findings, journal, spend, report_size
 from .markup import ADDRESS, canonical_body, escape_source, parse
 from .bibliography import heading
 from .versions import Report, Section, Versions
@@ -50,6 +50,7 @@ def inputs(store, report, triggers, threshold, preview=2000):
                     excerpt = body[:preview]+"…"
             blocks.append(f"[d{num}] {escape_source(heading(meta))} (≈ {size(body)} токенов)\n"
                           + escape_source(excerpt))
+    blocks.extend(claims.editor_notes(store, triggers))
     rendered = report.render()
     visible = {s.id for s in report.sections}
     if size(rendered) > threshold:
@@ -166,6 +167,9 @@ class Draft:
         if not section.body:
             raise ValueError("Пустой раздел")
         Report(self.title, (section,))
+        if key == "new" and findings.is_findings(section.title) and not findings.options(self.versions.store)[0]:
+            return dict(skipped="Раздел выключен в настройках.")
+        findings.validate(section, self.versions.store)
         body, fragments = canonical_body(section.body, self.versions.source)
         section = replace(section, body=body)
         validate_tables(section.body)
@@ -194,7 +198,7 @@ class Draft:
         try:
             result = self.apply(name, args)
             self.pending.discard(target)
-            if name == "write_section":
+            if "written" in result:
                 self.pending.discard((name,result["written"]))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             error = str(exc)
@@ -328,10 +332,14 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         base = previous.number if previous else 0
         original = previous if repeat_base is None else (versions.get(repeat_base) if repeat_base else None)
         report = original.report if original else Report(title, ())
+        include_findings, count_limit = findings.options(store)
+        if not include_findings:
+            report = Report(report.title, tuple(s for s in report.sections if not findings.is_findings(s.title)))
         messages, visible, sources = inputs(store, report, triggers, threshold, preview)
-        if wishes.strip():
-            messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(wishes)
-                                      + "\n\n" + messages[1]["content"])
+        limit = prompt("findings").format(count=count_limit if include_findings else 0)
+        preferences = "\n".join(filter(None, (wishes.strip(), limit)))
+        messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(preferences)
+                                  + "\n\n" + messages[1]["content"])
         draft = Draft(versions, report, visible)
         resumed_from = None
         if resume:

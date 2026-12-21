@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts
+from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -48,6 +48,7 @@ def status(store, thread=None):
         row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
                 size=report_size.saved(store.db, store.book, latest).label() if latest else "",
+                findings=findings.pending(store, latest),
                 enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=repeat, wishes=wishes.read(store),
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
                     for _,pair,_ in queue.pending(store))))
@@ -135,7 +136,13 @@ def install(app):
                     wishes.save(store, raw.decode("utf-8"))
                 if action == "wishes":
                     return {"wishes": wishes.read(store)}
-            if action == "start":
+            if action == "findings":
+                try:
+                    data = await request.json()
+                    findings.decide(store, data["version"], data["shown"], data["selected"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise HTTPException(409, "Не удалось применить выбор. Обновите список.") from exc
+            elif action == "start":
                 queue.configure(store, start=True)
                 queue.schedule(store)
             elif action == "dismiss":
