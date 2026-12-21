@@ -64,6 +64,8 @@ class Ledger(unittest.IsolatedAsyncioTestCase):
         self.assertIn("41 % (d1) против 6 % (d2)", ledger.changes(s, 1)[0])
         page = facts_view.page(s)
         self.assertEqual(page.count("Выбрать это значение"), 2)
+        self.assertNotIn(">d1 ·", page)
+        self.assertNotIn(">d2 ·", page)
         self.assertIn(self.text, page)
         self.assertIn("Торможение — 6 %.", page)
         slot = ledger.facts(s, "торможение")["summary"]["keys"][0]

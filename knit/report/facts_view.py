@@ -25,7 +25,7 @@ def _slot(row):
     content = [f'<section class="{row["status"]}"><div class="top"><b>{escape(row["key"])}</b>'
                f'<small>{STATUS[row["status"]]}</small></div>']
     for fact in row["facts"]:
-        source = escape(fact["ref"] or fact["source"])
+        source = escape(fact["source_title"])
         chosen = " · Выбрано" if row["current"] == fact["id"] and row["status"] == "resolved" else ""
         content.append(f'<article><div class="top"><strong>{escape(fact["value"])}{chosen}</strong>'
                        f'<span>{source} · {escape(fact["observed_day"])}</span></div>'
@@ -76,7 +76,12 @@ def _diagram(data):
 
 def page(store, enabled=False):
     slots = ledger.table(store)
-    switch = (_form("disable", "Выключить учёт фактов", {}) if enabled else
+    titles = dict(store.db.execute("""SELECT 'd' || d.num, coalesce(nullif(p.title, ''), d.name)
+        FROM chat_documents d LEFT JOIN chat_papers p USING(book, num) WHERE d.book=?""", (store.book,)))
+    for row in slots:
+        for fact in row["facts"]:
+            fact["source_title"] = titles.get(fact["ref"], fact["source"])
+    switch = (_form("disable", "Выключить учёт фактов", {}) + "<small>Изменения фактов могут запустить платное обновление отчёта.</small>" if enabled else
               _form("enable", "Включить учёт фактов", {}) + "<small>Дополнительный вызов модели оплачивается отдельно.</small>")
     back = "/report/" + quote(store.book, safe="")
     content = (f'<nav><a href="{back}">← Отчёт</a><a href="#facts">Факты</a><a href="#links">Связи</a></nav>'
