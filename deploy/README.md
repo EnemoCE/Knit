@@ -13,7 +13,7 @@
 Она не меняет службы и сетевые правила.
 
 ```bash
-git clone --branch report/demo-integration https://github.com/EnemoCE/Knit.git Knit-site
+git clone --branch feature/hybrid-rag-proposal https://github.com/EnemoCE/Knit.git Knit-site
 cd Knit-site
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements-report.txt
