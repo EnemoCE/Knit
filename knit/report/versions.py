@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, replace
 
-from .markup import ADDRESS, TAG, Fragment, parse
+from .markup import ADDRESS, TAG, Citations, Fragment, parse
 
 
 @dataclass(frozen=True)
@@ -42,11 +42,17 @@ class Report:
 
     def render(self, source=None):
         """Without source return editor Markdown. With Store.source return reader Markdown."""
-        parts = ["# " + self.title]
-        for section in self.sections:
-            prefix = f"[{section.id}] " if source is None else ""
-            body = section.body if source is None else parse(section.body, source)[0]
-            parts.append(f"## {prefix}{section.title}\n{body}")
+        if source is None:
+            parts = ["# " + self.title]
+            parts.extend(f"## [{s.id}] {s.title}\n{s.body}" for s in self.sections)
+        else:
+            citations = Citations(source)
+            parts = ["# " + citations.markdown_text(self.title)]
+            for section in self.sections:
+                body, _ = parse(section.body, source, citations=citations)
+                parts.append(f"## {citations.markdown_text(section.title)}\n{body}")
+            if bibliography := citations.markdown():
+                parts.append(bibliography)
         return "\n\n".join(parts) + "\n"
 
 
