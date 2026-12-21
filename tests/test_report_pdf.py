@@ -45,6 +45,7 @@ class PrintTest(unittest.TestCase):
         os.environ.pop("KNIT_PDF_TIMEOUT", None)
 
     @patch.dict(os.environ, KNIT_API_KEY="test-secret")
+    @patch("knit.report.pdf.sys.platform", "darwin")
     def test_isolated_print_and_cleanup(self, browser):
         content = b"%PDF-1.4\nexample\n%%EOF\n"
         paths = []
@@ -54,6 +55,7 @@ class PrintTest(unittest.TestCase):
             self.assertEqual(kwargs["timeout"], 60)
             self.assertNotIn("KNIT_API_KEY", kwargs["env"])
             self.assertNotIn("--no-sandbox", args)
+            self.assertIn("--use-mock-keychain", args)
             self.assertIn("--no-pdf-header-footer", args)
             page = Path(unquote(urlsplit(args[-1]).path))
             paths.append(page)

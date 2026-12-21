@@ -28,10 +28,9 @@ class BrowserQuotes(unittest.TestCase):
             page = root / "synthetic.html"
             page.write_text(html.replace("</body>", test+"</body>"), encoding="utf-8")
             output = subprocess.run([
-                pdf._browser(), "--headless", "--no-first-run", "--no-default-browser-check",
-                "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                pdf._browser(), *pdf.headless_args(root),
                 "--host-resolver-rules=MAP * ~NOTFOUND", "--virtual-time-budget=1500",
-                f"--user-data-dir={root/'profile'}", "--dump-dom", page.as_uri()
+                "--dump-dom", page.as_uri()
             ], check=True, timeout=30, capture_output=True, text=True,
                 env={k: os.environ[k] for k in ("PATH","HOME","TMPDIR","LANG") if k in os.environ})
             self.assertIn("<title>passed</title>", output.stdout[:450])

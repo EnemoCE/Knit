@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -32,6 +33,16 @@ def _browser():
         if path := shutil.which(name):
             return path
     raise PDFUnavailable("Chrome или Chromium не найден. Откройте отчёт и выберите «Печать» → PDF.")
+
+
+def headless_args(root):
+    """Use only with a fresh temporary profile, never a user's Chrome profile."""
+    args = ["--headless", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-networking", "--disable-component-update", "--disable-sync",
+            f"--user-data-dir={root / 'profile'}"]
+    if sys.platform == "darwin":
+        args.append("--use-mock-keychain")
+    return args
 
 
 def _timeout():
@@ -79,10 +90,9 @@ def pdf_bytes(html: str) -> bytes:
             page, output = root / "report.html", root / "report.pdf"
             page.write_text(html[:pos] + policy + html[pos:], encoding="utf-8")
             subprocess.run([
-                browser, "--headless", "--no-first-run", "--no-default-browser-check",
-                "--disable-background-networking", "--disable-component-update", "--disable-sync",
+                browser, *headless_args(root),
                 "--host-resolver-rules=MAP * ~NOTFOUND", "--no-pdf-header-footer",
-                f"--user-data-dir={root / 'profile'}", f"--print-to-pdf={output}", page.as_uri()
+                f"--print-to-pdf={output}", page.as_uri()
             ], check=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             data = output.read_bytes()
