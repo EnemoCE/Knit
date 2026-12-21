@@ -123,7 +123,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         rows = cursor.execute("""
             SELECT * FROM model_calls WHERE trace_id=? AND caller='chat' ORDER BY rowid
         """, (trace_id,)).fetchall()
-        for row in rows:
+        for pos, row in enumerate(rows):
             messages = json.loads(row["request"])
             if row["error"]:
                 continue
@@ -132,6 +132,17 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
             output = json.loads(row["response"])
             saved = dict(store.db.execute(
                 "SELECT tool_call_id,output FROM tool_calls WHERE parent_id=?", (row["span_id"],)))
+            if pos + 1 < len(rows):
+                # The next model request already contains the complete tool batch.
+                # Never re-run it, even for journals that predate tool_call_id.
+                visible += output["content"]
+                remaining = max(0, remaining-len(output["tool_calls"]))
+                for raw, in store.db.execute("SELECT output FROM tool_calls WHERE parent_id=?", (row["span_id"],)):
+                    item = json.loads(raw)
+                    if isinstance(item, dict) and item.get("ref"):
+                        read["sources"].append(item["ref"])
+                        opened += 1
+                continue
             parent = {k: row[k] for k in ("span_id", "trace_id", "temperature", "max_tokens", "prompt_sha")}
             await run_tools(output["tool_calls"], output["content"], parent, saved)
     while True:
