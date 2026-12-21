@@ -110,3 +110,17 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         await drain(store, lambda: client)
         self.assertIn("s2.4 заменён на s2.5", client.requests[-2][-1]["content"])
         self.assertEqual(self.versions.get().triggers, ("s2.3","s2.5"))
+
+    async def test_table_requires_one_source_block(self):
+        table = "| Сон | Выборка |\n|---|---|\n| ночь | 412 |"
+        model = Model(write(table), write(f'<src ref="s1.2">\n\n{table}\n\n</src>'), "Добавлено сравнение")
+        result = await self.run_model(model)
+        self.assertIn("Таблица без общей ссылки",model.requests[1][-1]["content"])
+        self.assertEqual(len(result.fragments),1)
+
+    async def test_invalid_new_section_cannot_hide_behind_another(self):
+        second = write("Хороший раздел")
+        second["args"]["title"]="Другое"
+        with self.assertRaises(ValueError):
+            await self.run_model(Model(write('<src ref="s1.2">.</src>'),second,"Всё хорошо"))
+        self.assertIsNone(self.versions.get())

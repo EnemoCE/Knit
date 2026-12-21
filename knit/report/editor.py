@@ -72,6 +72,14 @@ def inputs(store, report, triggers, threshold):
     return messages, visible, sorted(refs)
 
 
+def validate_tables(body):
+    """Catch a Markdown table outside a source block before the model commits it."""
+    outside = re.sub(r"<src\s[^>]*>.*?</src>", "", body, flags=re.S)
+    outside = re.sub(r"^```.*?^```[^\n]*", "", outside, flags=re.S | re.M)
+    if re.search(r"^.*\|.*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*\|[ \t]*:?-+", outside, re.M):
+        raise ValueError("Таблица без общей ссылки. Оберните всю таблицу одним тегом src с адресами источников.")
+
+
 class Draft:
     def __init__(self, versions, report, visible):
         self.versions, self.title = versions, report.title
@@ -110,6 +118,7 @@ class Draft:
             raise ValueError("Пустой раздел")
         Report(self.title, (section,))
         parse(section.body, self.versions.source)
+        validate_tables(section.body)
         if key == "new":
             after = args.get("after")
             if after and after not in ids:
@@ -125,7 +134,7 @@ class Draft:
     def call(self, store, ref, call, parent, model):
         name, args = call["name"], call["args"]
         started = time.time_ns() // 1_000_000
-        target = (name, args.get("id"))
+        target = (name, args.get("title") if args.get("id") == "new" else args.get("id"))
         error = None
         try:
             result = self.apply(name, args)
@@ -229,42 +238,43 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         report = previous.report if previous else Report(title, ())
         messages, visible, sources = inputs(store, report, triggers, threshold)
         draft = Draft(versions, report, visible)
-        async with asyncio.timeout(seconds):
-            for count in range(1, steps+1):
-                info = journal.metadata(trace, messages, temperature=client.temperature,
-                                        max_tokens=(client.extra_body or {}).get("max_tokens"),
-                                        started_ms=round(time.time()*1000), parent_id=operation)
-                state = dict(version=base, sections=sorted(visible), sources=sources,
-                             history_messages=len(triggers), chat_span=origin)
-                text, calls, model = await step(store, client, messages, info, state, triggers[0])
-                if time.monotonic()-start >= seconds:
-                    raise TimeoutError
-                if not calls:
-                    snapshot = draft.snapshot()
-                    summary = " ".join(text.split())
-                    unchanged = summary.casefold().startswith("без изменений")
-                    if draft.pending or unchanged != (snapshot == report):
-                        outcome = "rejected"
-                        raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
-                    if unchanged:
-                        outcome = "unchanged"
-                        return None
-                    version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
-                    outcome = "ok"
-                    changed = sorted(versions.diff(base, version.number)) if base else [
-                        s.id for s in version.report.sections]
-                    with db:
-                        db.execute("UPDATE model_calls SET state_written=? WHERE book=? AND span_id=?",
-                                   (journal.pack(dict(version=version.number, sections=changed)), book, info["span_id"]))
-                    return version
-                messages.append(dict(role="assistant", content=text, tool_calls=[
-                    dict(type="function", id=c["id"], function=dict(name=c["name"], arguments=journal.pack(c["args"])))
-                    for c in calls]))
-                for call in calls:
-                    messages.append(draft.call(store, triggers[0], call, info, model))
-            outcome = "budget"
-            raise RuntimeError("budget")
-    except TimeoutError:
+        for count in range(1, steps+1):
+            info = journal.metadata(trace, messages, temperature=client.temperature,
+                                    max_tokens=(client.extra_body or {}).get("max_tokens"),
+                                    started_ms=round(time.time()*1000), parent_id=operation)
+            state = dict(version=base, sections=sorted(visible), sources=sources,
+                         history_messages=len(triggers), chat_span=origin)
+            remaining = seconds - (time.monotonic() - start)
+            text, calls, model = await asyncio.wait_for(
+                step(store, client, messages, info, state, triggers[0]), timeout=remaining)
+            if time.monotonic()-start >= seconds:
+                raise TimeoutError
+            if not calls:
+                snapshot = draft.snapshot()
+                summary = " ".join(text.split())
+                unchanged = summary.casefold().startswith("без изменений")
+                if draft.pending or unchanged != (snapshot == report):
+                    outcome = "rejected"
+                    raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
+                if unchanged:
+                    outcome = "unchanged"
+                    return None
+                version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
+                outcome = "ok"
+                changed = sorted(versions.diff(base, version.number)) if base else [
+                    s.id for s in version.report.sections]
+                with db:
+                    db.execute("UPDATE model_calls SET state_written=? WHERE book=? AND span_id=?",
+                               (journal.pack(dict(version=version.number, sections=changed)), book, info["span_id"]))
+                return version
+            messages.append(dict(role="assistant", content=text, tool_calls=[
+                dict(type="function", id=c["id"], function=dict(name=c["name"], arguments=journal.pack(c["args"])))
+                for c in calls]))
+            for call in calls:
+                messages.append(draft.call(store, triggers[0], call, info, model))
+        outcome = "budget"
+        raise RuntimeError("budget")
+    except (asyncio.TimeoutError, TimeoutError):
         outcome = "timeout"
         raise
     except RuntimeError as exc:
