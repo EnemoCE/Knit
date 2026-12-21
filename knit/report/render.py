@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Reader views for a single saved report. All resources are local."""
+from functools import cache
+from html import escape
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+
+from .markup import parse
+
+_LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
+
+
+def _anchor(item):
+    return f"{item.ref}:{item.offset}:{item.length}"
+
+
+def _render(version, source):
+    """Generate only links to known fragments. Never load images or interpret raw HTML."""
+    md = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
+    fragments = {}
+    parts = [f'<article class="knit-report"><h1>{escape(version.report.title)}</h1>']
+    if version.operation == "render-fixture":
+        parts.append('<p class="notice">Демонстрационный отчёт. Работы и численные данные вымышлены.</p>')
+    for section in version.report.sections:
+        body, refs = parse(section.body, source)
+        fragments.update((_anchor(f), f) for f in refs)
+        tokens = md.parse(body)
+        for block in tokens:
+            for token in block.children or ():
+                if token.type != "link_open":
+                    continue
+                href = token.attrGet("href")
+                item = fragments.get(href[1:]) if href.startswith("#") else None
+                if item:
+                    token.attrs = {"href": href, "class": "citation", "data-ref": item.ref,
+                                   "title": f"К источнику {item.ref}"}
+                elif not href.startswith(("https://", "http://")):
+                    token.attrs = {}
+                else:
+                    token.attrSet("rel", "noreferrer")
+        parts.append(f'<section id="{escape(section.id)}"><h2>{escape(section.title)}</h2>')
+        parts.append(md.renderer.render(tokens, md.options, {}))
+        parts.append("</section>")
+    parts.append("</article>")
+    return "\n".join(parts), fragments
+
+
+def fragment_html(version, source):
+    """For the chat panel, data-ref identifies a message and href its exact excerpt."""
+    return _render(version, cache(source))[0]
+
+
+def _sources(fragments, source):
+    if not fragments:
+        return ""
+    items = []
+    for anchor, item in fragments.items():
+        _, exchange = source(item.ref)
+        role = next((role for ref, role, _ in exchange if ref == item.ref), None)
+        who = {"user": "Пользователь", "assistant": "Ассистент"}.get(role, "Материал")
+        if role == "assistant" and getattr(exchange, "replaced_by", None):
+            who += " · ответ заменён на " + exchange.replaced_by
+        items.append(f'<li id="{anchor}" tabindex="-1"><strong>{item.ref}</strong> · {escape(who)}'
+                     f'<p>{escape(item.text)}</p></li>')
+    return '<section id="sources"><h2>Источники</h2><ol>' + "".join(items) + '</ol></section>'
+
+
+def _versions(history, current):
+    links = []
+    for v in reversed(history):
+        selected = ' aria-current="page"' if v.number == current else ""
+        cost = f"{v.cost_rub:.2f}".replace(".", ",")
+        causes = " · ".join(escape(ref) for ref in v.triggers)
+        links.append(f'<a href="?version={v.number}"{selected}><b>Версия {v.number}</b>'
+                     f'<small>{escape(v.created[:16])} UTC</small>{escape(v.change)}'
+                     f'<small>{causes + " · " if causes else ""}{cost} ₽</small></a>')
+    return '<nav aria-label="Версии"><h2>Версии</h2>' + "".join(links) + "</nav>"
+
+
+def page_html(version, history, source):
+    """Standalone snapshot. History is ordered from the earliest to the latest version."""
+    source = cache(source)
+    article, fragments = _render(version, source)
+    number = version.number
+    title = escape(version.report.title)
+    return f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Версия {number} · Knit</title><style>{_STYLE}</style></head>
+<body><header>{_LOGO}<span>Отчёт</span>
+<button type="button" onclick="window.print()">Печать</button>
+<a href="?version={number}&amp;format=pdf">Скачать PDF</a></header>
+<div class="layout"><main>
+<div class="meta">Версия {number} · {escape(version.created[:16])} UTC</div>
+{article}
+{_sources(fragments, source)}
+</main>{_versions(history, number)}</div></body></html>"""
+
+
+_STYLE = """
+*{box-sizing:border-box}
+body{margin:auto;padding:0 4vw;max-width:1220px;color:#232638;background:white;
+ font:17px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+header{display:flex;align-items:center;padding:20px 0;border-bottom:1px solid #e1e3ee;gap:12px}
+header svg{width:84px;margin-right:8px}
+header span{font-size:15px;color:#64687c;border-left:1px solid #dddfea;padding-left:18px}
+a{color:#5045ca;text-underline-offset:.2em}
+header a,button{padding:9px 16px;border:1px solid #d6d9e6;border-radius:9px;
+ font-family:inherit;font-size:14px;line-height:1.35;font-weight:600;
+ color:inherit;background:white;cursor:pointer;text-decoration:none}
+button{margin-left:auto}
+header a{color:white;background:#554bd8;border-color:#554bd8}
+button:hover,nav a:hover{background:#f5f5fb}
+header a:hover{background:#4238be}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 236px;gap:6%;padding:48px 0 80px}
+.meta,nav h2{color:#62677d;font-size:14px;font-weight:600;margin:0}
+.meta{color:#087468}
+h1,h2,h3{letter-spacing:-.025em;line-height:1.24;text-wrap:balance}
+h1{font-size:clamp(28px,3.3vw,40px);margin:12px 0 32px}
+h2{font-size:1.45em;margin:1.5em 0 .65em}
+h3{font-size:1.12em;margin:1.4em 0 .7em}
+p{margin:.75em 0;text-wrap:pretty}
+pre,code{white-space:pre-wrap;background:#f5f6fa;font-size:.92em}
+pre,blockquote{margin:1em 0;padding:.6em 1em}
+blockquote{border-left:3px solid #00ae99}
+.notice{color:#765313;border-left:3px solid #dca539;padding-left:1em;font-size:.9em}
+table{width:100%;border-collapse:collapse;font-size:.87em;line-height:1.45}
+th,td{text-align:left;vertical-align:top;padding:.65em;border:1px solid #d8dced}
+th{background:#f0f1fc;color:#333964}
+.citation{white-space:nowrap;font-size:.8em;font-weight:600;padding:.06em .32em;
+ border-radius:.3em;text-decoration:none;background:#efedff}
+.citation:hover{background:#dbd8ff}
+nav{align-self:start;position:sticky;top:24px;max-height:85vh;overflow:auto;font-size:14px;line-height:1.45}
+nav h2{padding:0 14px 14px}
+nav a{display:block;color:inherit;text-decoration:none;border-radius:10px;padding:12px 14px}
+nav b{display:block}
+nav small{display:block;color:#62677d;font-size:12px;margin:.3em 0}
+nav [aria-current]{background:#f0f0fd}
+nav [aria-current] b,#sources strong{color:#5045ca}
+#sources{margin-top:42px;border-top:2px solid #dde0ee}
+#sources ol{list-style:none;padding:0;font-size:.9em}
+#sources li{padding:.8em 0;color:#62677d;scroll-margin-top:2em}
+#sources p{white-space:pre-wrap;margin:.2em 0;color:#34374b}
+#sources :target{background:#fff5cb;outline:6px solid #fff5cb}
+@media screen and (max-width:850px){
+ .layout{display:block;padding:28px 0}
+ nav{margin-top:2em;position:static;max-height:none}
+ body{font-size:16px}
+ header span{display:none}
+ header svg{width:67px}
+ header a,button{padding:8px 10px}
+ table{display:block;overflow-x:auto}
+ th,td{min-width:110px}
+}
+@page{size:A4;margin:16mm 17mm 17mm;
+ @bottom-right{content:counter(page) " / " counter(pages);font:9pt Arial,sans-serif;color:#62677d}
+}
+@media print{
+ body{padding:0;font:11pt/1.45 Arial,sans-serif;print-color-adjust:exact}
+ header{padding:0 0 7pt;gap:8pt}
+ header svg{width:48pt}
+ header span,.meta{font-size:9pt}
+ button,header a,nav{display:none}
+ .layout{display:block;padding:10pt 0 0}
+ h1{font-size:20pt;margin:5pt 0 12pt}
+ h2{font-size:14pt;margin:1.2em 0 .45em}
+ h3{margin:1em 0 .5em}
+ h1,h2,h3,h4,thead{break-after:avoid}
+ tr,#sources li{break-inside:avoid}
+ thead{display:table-header-group}
+ td,th{padding:.5em}
+ #sources{margin-top:16pt;break-inside:avoid}
+ #sources li{padding:.45em 0}
+ #sources :target{background:none;outline:none}
+ p{orphans:3;widows:3}
+}
+"""
