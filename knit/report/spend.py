@@ -94,6 +94,8 @@ def refresh(root=None):
         configured = Path(os.environ.get("KNIT_DB", "runs/knit.sqlite"))
         if configured.is_file():
             paths.add(configured.resolve())
+        if os.getenv("KNIT_AUTH") == "1":
+            paths.update(configured.with_name(configured.name + ".accounts").glob("*.sqlite"))
         data = summarize(paths)
         with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)

@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild, wishes
+from . import report_queue as queue, spend, rebuild, wishes, accounts
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -109,9 +109,16 @@ def install(app):
         from .sidebar import session_for
         with closing(Store()) as store:
             chat = spend.chat_costs(store, session_for(store, thread))
-        data = await asyncio.to_thread(spend.refresh)
+        if accounts.enabled():
+            data = await asyncio.to_thread(spend.summarize, [accounts.owner().path])
+            data["balance_rub"] = None
+        else:
+            data = await asyncio.to_thread(spend.refresh)
         from .spend_card import card
-        return HTMLResponse(card(spend.card(data,chat)),headers={"Cache-Control":"no-store"})
+        totals = spend.card(data,chat)
+        if accounts.enabled():
+            totals["limit"] = None
+        return HTMLResponse(card(totals),headers={"Cache-Control":"no-store"})
 
     @routes.get("/knit/status")
     async def current(thread: str = ""):

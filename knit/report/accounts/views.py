@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Same-origin account pages and a gate outside Chainlit's HTTP and Socket.IO routes."""
+import asyncio
+import logging
+import re
+import os
+import secrets
+import smtplib
+import ssl
+from contextlib import closing
+from email.message import EmailMessage
+from html import escape
+
+from chainlit.auth import clear_auth_cookie, create_jwt, decode_jwt, get_token_from_cookies, set_auth_cookie
+from chainlit.user import User
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from jwt import InvalidTokenError
+from markdown_it import MarkdownIt
+from starlette.requests import HTTPConnection
+
+from . import Accounts, _session, email_address, owner, password_ok
+from .. import dashboard
+from ..store import Store
+
+PUBLIC = {"/login", "/register", "/recover", "/verify", "/reset"}
+NOTICE = "Если адрес подходит, мы отправим письмо со ссылкой. Ссылка действует один час."
+LABELS = {"register": "Подтвердить почту", "recover": "Сменить пароль", "invite": "Создать пароль"}
+
+
+class Gate:
+    def __init__(self, app, accounts):
+        self.app, self.accounts = app, accounts
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        connection = HTTPConnection(scope)
+        ws = scope["type"] == "websocket"
+        host = connection.headers.get("host", "")
+        origin = connection.headers.get("origin")
+        secure = scope["scheme"] in ("https", "wss")
+        expected = ("https://" if secure else "http://") + host
+        if (not re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?", host) or
+                (origin and origin != expected) or
+                ((ws or scope.get("method") not in ("GET", "HEAD")) and origin != expected)):
+            if ws:
+                return await send({"type": "websocket.close", "code": 1008})
+            return await Response(status_code=403)(scope, receive, send)
+        path = scope["path"]
+        if not ws and path in ("/auth/header","/auth/jwt"):
+            return await Response(status_code=404)(scope, receive, send)
+        if not ws and path in PUBLIC:
+            return await self.app(scope, receive, send)
+        token = get_token_from_cookies(connection.cookies)
+        try:
+            account = self.accounts.lookup(decode_jwt(token).identifier) if token else None
+        except (InvalidTokenError, ValueError, KeyError, TypeError):
+            account = None
+        if not account:
+            if ws:
+                return await send({"type": "websocket.close", "code": 1008})
+            redirect = path == "/" or "text/html" in connection.headers.get("accept", "")
+            response = RedirectResponse("/login", 303) if redirect else Response(status_code=401)
+            return await response(scope, receive, send)
+        marker = _session.set((self.accounts, account.subject))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _session.reset(marker)
+
+
+def send_mail(address, action, link):
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = "Knit · " + LABELS[action]
+        msg["From"] = os.environ["KNIT_SMTP_FROM"]
+        msg["To"] = address
+        msg.set_content(f"{LABELS[action]} в Knit\n\n{link}\n\nСсылка действует один час. "
+                        "Если вы не запрашивали письмо, проигнорируйте его.")
+        host = os.environ["KNIT_SMTP_HOST"]
+        port = int(os.getenv("KNIT_SMTP_PORT", "587"))
+        context = ssl.create_default_context()
+        smtp = (smtplib.SMTP_SSL(host, port, timeout=15, context=context) if port == 465
+                else smtplib.SMTP(host, port, timeout=15))
+        with smtp:
+            if port != 465:
+                smtp.starttls(context=context)
+            if os.getenv("KNIT_SMTP_USER"):
+                smtp.login(os.environ["KNIT_SMTP_USER"], os.environ["KNIT_SMTP_PASSWORD"])
+            smtp.send_message(msg)
+    except Exception:
+        logging.getLogger(__name__).error("Knit · не удалось отправить письмо, проверьте настройки SMTP")
+
+
+def page(title, html, *, wide=False, fragment=False):
+    nonce = secrets.token_urlsafe(24)
+    script = ""
+    if fragment:
+        # Fragments stay off the wire, including in proxy and server access logs.
+        script = f"""<script nonce="{nonce}">
+        const field=document.querySelector('[name=token]');
+        field.value=location.hash.slice(1);
+        history.replaceState(null,'',location.pathname);
+        </script>"""
+    return HTMLResponse(f"""<!doctype html><html lang="ru"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Knit</title>
+    <style>body{{margin:0;background:#f7f8fb;color:#242638;font:16px/1.5 system-ui}}
+    main{{max-width:{'1100px' if wide else '390px'};margin:6vh auto;padding:clamp(18px,4vw,36px);
+    background:white;border:1px solid #e4e6f0;border-radius:20px;overflow:auto}}
+    h1{{font-size:26px;margin:12px 0 24px}}h2{{font-size:19px;margin-top:30px}}
+    strong{{font-size:21px;color:#554bd8}}a{{color:#5146c9}}nav{{margin-top:24px}}
+    nav,a,form{{display:flex;gap:12px;flex-wrap:wrap;align-items:center}}label,input{{width:100%}}
+    input,button{{font:inherit;border:1px solid #d5d7e3;border-radius:10px;padding:10px 12px;box-sizing:border-box}}
+    button{{background:#554bd8;color:white;border:0;cursor:pointer}}td,th{{text-align:left;
+    padding:12px;border-bottom:1px solid #e4e6f0}}td button{{font-size:13px;padding:5px}}
+    small{{color:#5d6177}}table{{border-collapse:collapse}}</style>
+    <main><strong>Knit</strong><h1>{title}</h1>{html}</main>{script}</html>""",
+    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+             "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; "
+             "style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"})
+
+
+EMAIL = '<label>Почта<input type="email" name="email" autocomplete="email" required maxlength="254"></label>'
+NAV = '<nav><a href="/login">Войти</a><a href="/register">Регистрация</a><a href="/recover">Забыли пароль?</a></nav>'
+
+
+def form(path, notice=""):
+    title = {"/login": "Войти", "/register": "Создать аккаунт", "/recover": "Восстановить доступ",
+             "/verify": "Подтвердить почту", "/reset": "Задать новый пароль"}[path]
+    fragment = path in ("/verify", "/reset")
+    fields = '<input type="hidden" name="token">' if fragment else EMAIL
+    if path != "/recover":
+        label = "Пароль из формы регистрации" if path == "/verify" else "Пароль"
+        autocomplete = "new-password" if path in ("/register", "/reset") else "current-password"
+        fields += f"""<label>{label}<input type="password" name="password" required
+                    autocomplete="{autocomplete}" minlength="12" maxlength="256"></label>
+                    <small>От 12 до 256 символов</small>"""
+    return page(title, f'<p>{notice}</p><form method="post" action="{path}">{fields}'
+                f'<button>{title}</button></form>{NAV}', fragment=fragment)
+
+
+def admin_page(accounts, admin):
+    body = ('<form method="post">' + EMAIL + '<button name="action" value="invite">Пригласить</button>'
+            '</form><table><tr><th>Почта</th><th>Подтверждена</th><th>Создан</th>'
+            '<th>Вход</th><th>Чаты</th><th>Расходы</th><th>Управление</th></tr>')
+    for row in accounts.users():
+        label = escape(row["email"]) + (" · админ" if row["admin"] else "")
+        if row["blocked"]:
+            label += " · заблокирован"
+        commands = []
+        if not admin.subject.startswith(row["uid"] + "."):
+            if row["blocked"]:
+                commands = [("unblock", "Разблокировать")]
+            else:
+                commands = [("block", "Заблокировать")]
+                if row["confirmed"]:
+                    commands.append(("recover", "Сброс пароля"))
+                    if not row["admin"]:
+                        commands.append(("promote", "Сделать админом"))
+        buttons = "".join(f'<button name="action" value="{key}">{text}</button>' for key, text in commands)
+        body += f"""<tr><td>{label}</td><td>{'да' if row['confirmed'] else 'нет'}</td>
+        <td>{row['created']}</td><td>{row['last_login'] or '—'}</td><td>{row['chats']}</td>
+        <td>{row['cost']:.2f} ₽</td><td><form method="post">
+        <input type="hidden" name="uid" value="{row['uid']}">
+        <input type="hidden" name="email" value="{escape(row['email'])}">{buttons}</form></td></tr>"""
+    body += '</table><nav><a href="/">К чатам</a><a href="/dashboard">Моя статистика</a></nav>'
+    if accounts.demo:
+        body += ("<h2>Письма для локальной проверки</h2>"
+                 "<p>Для сброса пароля без SMTP используйте локальную консоль сервера.</p>")
+        for email, action, link in accounts.links():
+            body += f'<a href="{escape(link)}">{escape(email)} · {LABELS[action]}</a>'
+    return page("Пользователи", body, wide=True)
+
+
+def install(app):
+    accounts = Accounts()
+    if not accounts.demo and not os.getenv("KNIT_SMTP_FROM"):
+        raise RuntimeError("Укажите KNIT_SMTP_FROM")
+    os.environ["CHAINLIT_CUSTOM_AUTH"] = "1"
+    app.add_middleware(Gate, accounts=accounts)
+    routes = APIRouter()
+
+    hashes = asyncio.Semaphore(2)
+
+    async def deliver(request, tasks, email, action, password=""):
+        # Never turn the demo admin panel into a password-reset inbox for other users.
+        if accounts.demo and action == "recover":
+            return
+        async with hashes:
+            token = await asyncio.to_thread(accounts.request, email, action, password)
+        if token:
+            path = "verify" if action == "register" else "reset"
+            link = f"{request.base_url}{path}#{token}"
+            if accounts.demo:
+                accounts.preview(token, link)
+            else:
+                tasks.add_task(send_mail, email, action, link)
+
+    def inputs(data):
+        return email_address(str(data.get("email", ""))), str(data.get("password", ""))
+
+    async def access(request: Request, tasks: BackgroundTasks):
+        path = request.url.path
+        if request.method == "GET":
+            return form(path)
+        data = await request.form()
+        email, password = inputs(data)
+        action = path[1:]
+        address = request.client.host if request.client else "local"
+        if not accounts.limit(address, email or address, action):
+            return Response("Слишком много попыток. Попробуйте через 15 минут.", status_code=429)
+        if path in ("/verify", "/reset"):
+            async with hashes:
+                valid = await asyncio.to_thread(accounts.activate, str(data.get("token", "")), password)
+            if valid:
+                return form("/login", "Пароль сохранён. Теперь можно войти.")
+            return page("Проверьте ссылку и пароль", "Откройте ссылку из письма ещё раз или запросите новую." + NAV)
+        if path == "/login":
+            async with hashes:
+                subject = await asyncio.to_thread(accounts.login, email, password)
+            if not subject:
+                return form(path, "Не удалось войти. Проверьте почту и пароль.")
+            response = RedirectResponse("/", 303)
+            set_auth_cookie(request, response, create_jwt(User(identifier=subject, display_name="Knit")))
+            return response
+        if path == "/register" and not password_ok(password):
+            return form(path, "Нужен пароль длиной от 12 до 256 символов.")
+        await deliver(request, tasks, email, action, password)
+        if accounts.demo and action == "recover":
+            return page("Локальная проверка", "Для сброса пароля обратитесь к владельцу сервера." + NAV)
+        return page("Проверьте почту", NOTICE + NAV)
+
+    for path in PUBLIC:
+        routes.add_api_route(path, access, methods=["GET", "POST"])
+
+    @routes.get("/account")
+    def profile():
+        actor = owner()
+        with accounts.db() as db:
+            email = db.execute("SELECT email FROM accounts WHERE uid=?",
+                               (actor.subject.partition(".")[0],)).fetchone()[0]
+        manage = '<a href="/admin">Пользователи</a>' if actor.admin else ""
+        return page("Аккаунт", f'<p>{escape(email)}</p><form method="post" action="/logout">'
+                    '<button>Выйти</button></form><nav><a href="/">К чатам</a>'
+                    f'<a href="/dashboard">Статистика</a>{manage}</nav>')
+
+    @routes.post("/logout")
+    def logout(request: Request):
+        accounts.logout(owner().subject)
+        response = Response('{"success":true}', media_type="application/json")
+        if "text/html" in request.headers.get("accept", ""):
+            response = RedirectResponse("/login", 303)
+        clear_auth_cookie(request, response)
+        return response
+
+    @routes.api_route("/admin", methods=["GET", "POST"])
+    async def admin(request: Request, tasks: BackgroundTasks):
+        actor = owner()
+        if not actor.admin:
+            raise HTTPException(403)
+        if request.method == "GET":
+            return admin_page(accounts, actor)
+        data = await request.form()
+        action = str(data.get("action", ""))
+        if action in ("invite", "recover"):
+            await deliver(request, tasks, inputs(data)[0], action)
+        elif not accounts.change(actor.subject, str(data.get("uid", "")), action):
+            raise HTTPException(400)
+        return RedirectResponse("/admin", 303)
+
+    @routes.get("/dashboard")
+    @routes.get("/dashboard/{book}")
+    def stats(book: str | None = None):
+        with closing(Store()) as store:
+            if book is not None and book != store.book:
+                raise HTTPException(404)
+            with closing(dashboard.journal(owner().path)) as db:
+                data = dashboard.metrics(db, book=store.book)
+        text = MarkdownIt("commonmark", {"html": False}).enable("table").render(dashboard.markdown(data))
+        return page("Моя статистика", '<a href="/">К чатам</a>' + text, wide=True)
+
+    app.router.routes[0:0] = routes.routes
+    return accounts
