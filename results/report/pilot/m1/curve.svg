@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="750" height="325" viewBox="0 0 750 325">
+<title>М1. Доля правильных ответов и разброс повторов</title>
+<rect width="750" height="325" fill="#fafbff" rx="14"/>
+<g fill="#283654" font-family="sans-serif" font-size="13">
+<text x="24" y="28" font-size="16" font-weight="600">Верные ответы, %</text>
+<path d="M60 257h655" stroke="#d7ddea"/>
+<text x="49" y="261" text-anchor="end">0</text>
+<path d="M60 207h655" stroke="#d7ddea"/>
+<text x="49" y="211" text-anchor="end">25</text>
+<path d="M60 157h655" stroke="#d7ddea"/>
+<text x="49" y="161" text-anchor="end">50</text>
+<path d="M60 107h655" stroke="#d7ddea"/>
+<text x="49" y="111" text-anchor="end">75</text>
+<path d="M60 57h655" stroke="#d7ddea"/>
+<text x="49" y="61" text-anchor="end">100</text>
+<text x="60.0" y="281" text-anchor="middle">0</text>
+<text x="223.75" y="281" text-anchor="middle">200</text>
+<text x="387.5" y="281" text-anchor="middle">400</text>
+<text x="551.25" y="281" text-anchor="middle">600</text>
+<text x="715.0" y="281" text-anchor="middle">800</text>
+<text x="387" y="308" text-anchor="middle">Контекст, тыс. токенов</text>
+<polyline fill="none" stroke="#5148d7" stroke-width="2.5" points="99.87,57.00 144.50,57.00 313.21,57.00 566.41,57.00 715.00,57.00"/>
+<path d="M99.86826233532793 57.0V57.0m-5 0h10M94.86826233532793 57.0h10" stroke="#00957e" stroke-width="2"/>
+<circle cx="99.86826233532793" cy="57.0" r="5" fill="#5148d7" stroke="white"/>
+<path d="M144.50247437809298 57.0V57.0m-5 0h10M139.50247437809298 57.0h10" stroke="#00957e" stroke-width="2"/>
+<circle cx="144.50247437809298" cy="57.0" r="5" fill="#5148d7" stroke="white"/>
+<path d="M313.2069415086769 57.0V57.0m-5 0h10M308.2069415086769 57.0h10" stroke="#00957e" stroke-width="2"/>
+<circle cx="313.2069415086769" cy="57.0" r="5" fill="#5148d7" stroke="white"/>
+<path d="M566.4130642663304 57.0V57.0m-5 0h10M561.4130642663304 57.0h10" stroke="#00957e" stroke-width="2"/>
+<circle cx="566.4130642663304" cy="57.0" r="5" fill="#5148d7" stroke="white"/>
+<path d="M715.0 57.0V57.0m-5 0h10M710.0 57.0h10" stroke="#00957e" stroke-width="2"/>
+<circle cx="715.0" cy="57.0" r="5" fill="#5148d7" stroke="white"/>
+</g></svg>

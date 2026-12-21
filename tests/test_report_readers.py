@@ -74,9 +74,9 @@ class MicroPilot(unittest.IsolatedAsyncioTestCase):
                 args = SimpleNamespace(questions=Path("questions.json"), dialog=Path("."),
                                        max_rub=Decimal("300"), methods=["session","full-chat"], repeats=3)
                 args.questions.write_text(json.dumps({"questions": [q]}))
-                Path("dialog.md").write_text(text)
+                Path("dialog.md").write_text("**Открыта статья** · [[2]](https://europepmc.org/article/MED/1)")
                 with patch.dict(os.environ, {"KNIT_MODEL": model.model_name}, clear=True), \
-                     patch.object(readers, "load_dialog", return_value=({"s1.2":text},)), \
+                     patch.object(readers, "load_dialog", return_value=({"s1.2":text+" по d2"},)), \
                      patch.object(readers, "transcript", return_value="first"), \
                      patch.object(readers, "model_client", return_value=model), \
                      patch.object(readers, "tokenizer", return_value=Counter()), \
@@ -92,6 +92,10 @@ class MicroPilot(unittest.IsolatedAsyncioTestCase):
                 example = (readers.OUT/"example.md").read_text()
                 self.assertIn(text, example)
                 self.assertIn("Ключ **A**",example)
+                self.assertIn("[[2]](https://europepmc.org/article/MED/1)", example)
+                for doc in (example, (readers.OUT/"cases.md").read_text()):
+                    self.assertIn("чат 1, реплика 2", doc)
+                    self.assertNotRegex(doc, r"\b(s1\.2|d2)\b")
                 self.assertIn("full-chat",example)
                 ElementTree.parse(readers.OUT/"curve.svg")
             finally:

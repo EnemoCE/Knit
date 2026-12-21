@@ -3,9 +3,11 @@
 import csv
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from statistics import mean
 
+from .export import reader_text
 from .limits import spent, unknown_reserve
 
 # Keep the schema of knit_eval.report in PR 10 until its package lands in develop.
@@ -49,19 +51,29 @@ def curve(points):
     return "\n".join(out+["</g></svg>"])
 
 
-def example(out, selected, controls, results, first):
+def paper_links(dialog):
+    """Reuse the numbered links from the original calibration's human transcript."""
+    return dict(re.findall(r"^\*\*Открыта статья\*\* · \[\[(\d+)\]\]\((https://europepmc\.org/[^\s)]+)\)",
+                           dialog, re.M))
+
+
+def example(out, selected, controls, results, first, papers):
     # Prefer a case that actually changes as more context is supplied.
     def score(q):
         return bool(q["sources"]), len({r["answers"][q["id"]] for r in results})
     q = max(selected, key=score)
-    lines = ["# Один вопрос на разной длине диалога", "",
-             "Для примера выбран вопрос с проверяемой цитатой и наибольшим числом разных ответов.", "",
+    reason = ("При всех размерах контекста читатель выбрал один и тот же вариант."
+              if score(q)[1] == 1 else "Для примера выбран вопрос, на который читатель отвечал по-разному.")
+    lines = ["# Один вопрос на разной длине диалога", "", reason, "",
              "## Из первой беседы", ""]
     for src in q["sources"]:
         text = first[src["ref"]]
         start = text.index(src["quote"])
         left, right = max(0,start-220), start+len(src["quote"])+220
-        excerpt = ("…" if left else "")+text[left:right]+("…" if right<len(text) else "")
+        boundary = text.rfind("\n\n", left, start)
+        if boundary >= 0:
+            left = boundary + 2
+        excerpt = ("…" if left and boundary < 0 else "")+text[left:right]+("…" if right<len(text) else "")
         lines.extend([f'**{src["ref"]}**', "", "> " + excerpt.replace("\n","\n> "), "",
                       "Дословная опора", "", "> " + src["quote"].replace("\n","\n> "), ""])
     if not q["sources"]:
@@ -76,12 +88,14 @@ def example(out, selected, controls, results, first):
         passed = "да" if correct(row,q) else "нет"
         lines.append(f'| {row["method"]} | {row["context_tokens"]:,} | {repeat} | {answer} | {passed} |')
     lines += ["", "Оба ответа при отсеве исключены из итоговой точности. [Весь диалог](dialog.md)"]
-    (out/"example.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
+    text = reader_text("\n".join(lines)+"\n", papers).replace("\n> \n", "\n>\n")
+    (out/"example.md").write_text(text, encoding="utf-8")
 
 
 def report(out, db, folder, dataset, selected, controls, results, first):
-    example(out, selected, controls, results, first)
     dialog = (folder/"dialog.md").read_bytes()
+    papers = paper_links(dialog.decode("utf-8"))
+    example(out, selected, controls, results, first, papers)
     out.joinpath("dialog.md").write_bytes(dialog)
     encoded = json.dumps(dataset["questions"], sort_keys=True, ensure_ascii=False).encode()
     digest = hashlib.sha256(dialog+b"\n"+encoded).hexdigest()
@@ -92,7 +106,7 @@ def report(out, db, folder, dataset, selected, controls, results, first):
     cases = ["# Ошибки читателя", "", "Буквы приведены к порядку в questions.json.", ""]
     grouped = {}
     with (out/"questions.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS)
+        writer = csv.DictWriter(file, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
         for row in results:
             method, n, trace = row["method"], row["repeat"], row["trace"]
@@ -116,7 +130,9 @@ def report(out, db, folder, dataset, selected, controls, results, first):
                 for src in q["sources"]:
                     cases.extend([f"В первой сессии в начале входа, {src['ref']}", "",
                                   "> " + src["quote"].replace("\n", "\n> "), ""])
-    (out/"cases.md").write_text("\n".join(cases), encoding="utf-8")
+    if len(cases) == 4:
+        cases += ["В выполненных повторах читатель ответил верно на все отобранные вопросы.", ""]
+    (out/"cases.md").write_text(reader_text("\n".join(cases), papers), encoding="utf-8")
     points, lines = [], []
     for (tokens, method), vals in sorted(grouped.items()):
         rates, times, costs, inputs, cached = zip(*vals)
