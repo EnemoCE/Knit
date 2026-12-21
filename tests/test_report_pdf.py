@@ -2,6 +2,7 @@
 import io
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,13 @@ from knit.report.pdf import PDFUnavailable, pdf_bytes
 
 @patch("knit.report.pdf.shutil.which", return_value="/usr/bin/chromium")
 class PrintTest(unittest.TestCase):
+    def setUp(self):
+        saved = patch.dict(os.environ)
+        saved.start()
+        self.addCleanup(saved.stop)
+        os.environ.pop("KNIT_BROWSER", None)
+        os.environ.pop("KNIT_PDF_TIMEOUT", None)
+
     @patch.dict(os.environ, KNIT_API_KEY="test-secret")
     def test_isolated_print_and_cleanup(self, browser):
         content = b"%PDF-1.4\nexample\n%%EOF\n"
@@ -19,7 +27,7 @@ class PrintTest(unittest.TestCase):
 
         def print_page(args, **kwargs):
             self.assertTrue(kwargs["check"])
-            self.assertGreater(kwargs["timeout"], 0)
+            self.assertEqual(kwargs["timeout"], 60)
             self.assertNotIn("KNIT_API_KEY", kwargs["env"])
             self.assertNotIn("--no-sandbox", args)
             self.assertIn("--no-pdf-header-footer", args)
@@ -37,6 +45,37 @@ class PrintTest(unittest.TestCase):
                 self.assertEqual(pdf_bytes("<head><script></script></head>Кириллица"), content)
         self.assertNotEqual(*paths)
         self.assertFalse(any(page.parent.exists() for page in paths))
+
+    def test_explicit_browser_and_timeout(self, browser):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory).absolute() / "Chrome for testing.exe"
+            path.touch(mode=0o700)
+            os.environ.update(KNIT_BROWSER=str(path), KNIT_PDF_TIMEOUT="15.5")
+            with patch("knit.report.pdf.subprocess.run", side_effect=OSError()) as run:
+                with self.assertRaises(PDFUnavailable):
+                    pdf_bytes("<head></head>")
+                self.assertEqual(run.call_args.args[0][:2], [str(path), "--headless"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 15.5)
+                self.assertFalse(run.call_args.kwargs.get("shell"))
+            browser.assert_not_called()
+
+    def test_invalid_configuration_prevents_launch(self, browser):
+        with tempfile.TemporaryDirectory() as directory, patch("knit.report.pdf.subprocess.run") as run:
+            path = Path(directory).absolute() / "chromium.exe"
+            path.touch(mode=0o600)
+            invalid = {
+                "KNIT_BROWSER": ["", "chrome", "https://example.org", "//remote/browser", directory,
+                                 str(path) + " --no-sandbox", str(path.with_name("missing.exe"))],
+                "KNIT_PDF_TIMEOUT": ["", "ten", "0", "-1", "nan", "inf", "1e999"]
+            }
+            if os.name != "nt":
+                invalid["KNIT_BROWSER"].append(str(path))
+            for name, values in invalid.items():
+                for value in values:
+                    with self.subTest(name=name, value=value), patch.dict(os.environ, {name: value}):
+                        with self.assertRaisesRegex(PDFUnavailable, name):
+                            pdf_bytes("<head></head>")
+            run.assert_not_called()
 
     def test_fallback(self, browser):
         browser.return_value = None
