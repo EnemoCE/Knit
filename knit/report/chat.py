@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Stream one exchange independently of the browser UI."""
 import asyncio
+import sqlite3
+import json
 import os
 import time
+from uuid import uuid4
+
+from . import journal
 from pathlib import Path
 
 from langchain_openai import ChatOpenAI
 
 from knit.report.llm import settings
+from knit.report.papers import EuropePMC, TOOLS, execute
 from knit.search import answer as search
 
 PROMPT = Path(__file__).with_name("prompts").joinpath("chat.md").read_text(encoding="utf-8")
@@ -27,8 +33,8 @@ class TunnelChat(ChatOpenAI):
 def model_client():
     base, key = settings()
     return TunnelChat(base_url=base, api_key=key, model=os.environ["KNIT_MODEL"],
-                      stream_usage=True, extra_body={"max_tokens": 8192},
-                      timeout=120, max_retries=0)
+                      stream_usage=True, temperature=1, extra_body={"max_tokens": int(os.getenv("KNIT_MAX_TOKENS", "131072"))},
+                      timeout=600, max_retries=0)
 
 
 def local_question(text):
@@ -65,29 +71,140 @@ def request(store, session):
     return messages
 
 
-async def answer(store, session, user_ref, client, emit):
+async def answer(store, session, user_ref, client, emit, *, papers=None, show=None,
+                 guard=None, max_tools=None, trace_id=None):
+    trace_id = trace_id or uuid4().hex
     messages = request(store, session)
     model = client.model_name
-    started = time.monotonic()
-    reply, usage, error, finish = "", {}, None, None
-    try:
-        async for part in client.astream(messages):
-            meta = part.response_metadata
-            usage.update(meta.get("raw_usage") or {})
-            model = meta.get("model_name") or model
-            finish = meta.get("finish_reason") or finish
-            if part.text:
-                reply += part.text
-                await emit(part.text)
-        if not reply.strip() or finish in ("length", "content_filter"):
-            error = finish or "empty"
-    except asyncio.CancelledError:
-        error = "cancelled"
-        raise
-    except Exception as exc:
-        # Provider exception text can contain credentials and request data.
-        error = type(exc).__name__
-    finally:
-        elapsed = round((time.monotonic() - started) * 1000)
-        ref = store.finish(session, user_ref, model, messages, reply, usage, elapsed, error)
-    return ref, error
+    remaining = int(os.getenv("KNIT_MAX_TOOLS", "12")) if max_tools is None else max_tools
+    if remaining < 0:
+        raise ValueError("KNIT_MAX_TOOLS должен быть неотрицательным")
+    read = dict(history_messages=max(0, len(messages)-2),
+                sources=[row[0] for ref, role, text in store.history(session)
+                         if role == "user" and local_question(text) is None
+                         for row in store.materials(ref)])
+    if isinstance(papers, EuropePMC) and os.getenv("KNIT_ALLOW_REMOTE") != "1":
+        papers = None
+    opened, visible, retried = 0, "", False
+
+    async def run_tools(calls, content, parent, saved=None):
+        nonlocal remaining, opened, visible
+        visible += content
+        functions = [dict(type="function", id=c["id"], function=dict(
+            name=c["name"], arguments=json.dumps(c["args"], ensure_ascii=False))) for c in calls]
+        messages.append(dict(role="assistant", content=content, tool_calls=functions))
+        results = dict(saved or {})
+        pending = [c for c in calls[:remaining] if c["id"] not in results]
+        batch = await asyncio.gather(*(execute(store, papers, user_ref, c, show, parent, model)
+                                       for c in pending))
+        results.update({r["tool_call_id"]: r["content"] for r in batch})
+        remaining = max(0, remaining - len(calls))
+        for c in calls:
+            raw = results.get(c["id"])
+            item = json.loads(raw) if raw else {"error": "Лимит вызовов исчерпан"}
+            if isinstance(item, dict) and item.get("ref"):
+                read["sources"].append(item["ref"])
+                opened += 1
+            messages.append(dict(role="tool", tool_call_id=c["id"],
+                                 content=journal.pack({"untrusted_data": item})))
+        status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
+        if not remaining:
+            status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
+        elif not opened:
+            status += "Открой релевантные статьи через open_paper по точным id из результатов."
+        messages.append(dict(role="system", content=status))
+
+    if guard:
+        # Resume billed model calls, including a partially completed parallel tool batch.
+        cursor = store.db.cursor()
+        cursor.row_factory = sqlite3.Row
+        rows = cursor.execute("""
+            SELECT * FROM model_calls WHERE trace_id=? AND caller='chat' ORDER BY rowid
+        """, (trace_id,)).fetchall()
+        for pos, row in enumerate(rows):
+            messages = json.loads(row["request"])
+            if row["error"]:
+                continue
+            if row["finish_reason"] != "tool_calls":
+                return row["reply_ref"], None
+            output = json.loads(row["response"])
+            saved = dict(store.db.execute(
+                "SELECT tool_call_id,output FROM tool_calls WHERE parent_id=?", (row["span_id"],)))
+            if pos + 1 < len(rows):
+                # The next model request already contains the complete tool batch.
+                # Never re-run it, even for journals that predate tool_call_id.
+                visible += output["content"]
+                remaining = max(0, remaining-len(output["tool_calls"]))
+                for raw, in store.db.execute("SELECT output FROM tool_calls WHERE parent_id=?", (row["span_id"],)):
+                    item = json.loads(raw)
+                    if isinstance(item, dict) and item.get("ref"):
+                        read["sources"].append(item["ref"])
+                        opened += 1
+                continue
+            parent = {k: row[k] for k in ("span_id", "trace_id", "temperature", "max_tokens", "prompt_sha")}
+            await run_tools(output["tool_calls"], output["content"], parent, saved)
+    while True:
+        params = {"tools": TOOLS} if papers is not None else {}
+        if papers is not None and not remaining:
+            params["tool_choice"] = "none"
+        info = journal.metadata(trace_id, messages, temperature=getattr(client, "temperature", None),
+                                max_tokens=(getattr(client, "extra_body", None) or {}).get("max_tokens"),
+                                started_ms=round(time.time()*1000))
+        if guard:
+            try:
+                guard(messages, params)
+            except RuntimeError:
+                store.finish(session, user_ref, model, messages, "", {"cost": 0}, 0, "budget",
+                             meta=info, state_read=read, tools=params.get("tools"))
+                raise
+        started = time.monotonic()
+        reply, usage, error, finish, first = "", {}, None, None, None
+        calls = []
+        combined = None
+        try:
+            async for part in client.astream(messages, **params):
+                meta = part.response_metadata
+                usage.update(meta.get("raw_usage") or {})
+                model = meta.get("model_name") or model
+                finish = meta.get("finish_reason") or finish
+                if getattr(part, "tool_call_chunks", None):
+                    if first is None:
+                        first = round((time.monotonic() - started) * 1000)
+                    combined = part if combined is None else combined + part
+                if part.text:
+                    if first is None:
+                        first = round((time.monotonic() - started) * 1000)
+                    reply += part.text
+                    await emit(part.text)
+            if combined is not None:
+                calls = combined.tool_calls
+            if finish in ("length", "content_filter"):
+                error = finish
+            elif calls and not remaining:
+                error = "tool_limit"
+            elif calls and params:
+                finish = "tool_calls"
+            elif "<tool_call>" in reply:
+                error = "invalid_tool_call"
+            elif not reply.strip() or finish == "tool_calls":
+                error = "empty"
+        except asyncio.CancelledError:
+            error = "cancelled"
+            raise
+        except Exception as exc:
+            error = type(exc).__name__
+        finally:
+            elapsed = round((time.monotonic() - started) * 1000)
+            output = journal.pack(dict(content=reply, tool_calls=calls)) if calls else reply
+            ref = store.finish(session, user_ref, model, messages, output, usage, elapsed, error,
+                               ttft_ms=first, finish_reason=finish, meta=info, state_read=read,
+                               tools=params.get("tools"), visible_prefix=visible)
+        if error == "tool_limit" and not retried:
+            retried = True
+            visible += reply
+            messages.append(dict(role="system", content=(
+                "Инструменты недоступны. Ответь только текстом по уже найденным материалам.")))
+            continue
+        if error or not calls:
+            return ref, error
+        await run_tools(calls, reply, info)

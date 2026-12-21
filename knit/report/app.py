@@ -16,6 +16,7 @@ if __package__ != "knit.report":
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report.llm import RemoteDisabled
 from knit.report.store import Store
+from knit.report.papers import EuropePMC
 
 config.features.edit_message = False
 config.ui.name = "Knit"
@@ -80,6 +81,22 @@ async def resume(action):
                              author="Вы" if role == "user" else "Knit").send()
 
 
+async def show_tool(name, args, result):
+    if name == "search_papers":
+        title = "Поиск: " + args.get("query", "")
+        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p['abstract_chars']} зн." for p in result)
+                if isinstance(result, list) else "")
+    elif not result.get("ref"):
+        title = "Не удалось открыть статью " + args.get("id", "")
+        text = ""
+    else:
+        title = "Открыта статья: " + result.get("title", args.get("id", ""))
+        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
+        text += f" · {result['text_chars']} зн."
+    async with cl.Step(name=title, type="tool") as step:
+        step.output = (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
+
+
 @cl.on_message
 async def on_message(message):
     try:
@@ -112,8 +129,11 @@ async def on_message(message):
                 await cl.Message(content=text + label(address)).send()
                 return
             reply = cl.Message(content="")
-            address, error = await answer(store, session, ref, client, reply.stream_token)
-            if error:
+            address, error = await answer(store, session, ref, client, reply.stream_token,
+                                          papers=EuropePMC(), show=show_tool)
+            if error == "length":
+                reply.content = "Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
+            elif error:
                 reply.content = f"Не удалось получить полный ответ (`{error}`). Повторите запрос."
             else:
                 reply.content += label(address)
