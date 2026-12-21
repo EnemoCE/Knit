@@ -81,12 +81,22 @@ async def simulate(store, client, trace_id, session, ref, messages, budget):
     return text
 
 
-def checks(folder):
+def opened_abstract(db):
+    """A failed full-text fetch counts only if the reader actually received the saved abstract."""
+    return bool(db.execute("""SELECT 1 FROM tool_calls t
+        JOIN chat_papers p ON p.book=t.book AND 'd'||p.num=json_extract(t.output,'$.ref')
+        WHERE t.name='open_paper' AND t.outcome='partial'
+        AND length(trim(p.abstract))>0 AND instr(json_extract(t.output,'$.text'),p.abstract)>0
+        AND EXISTS (SELECT 1 FROM tool_calls s WHERE s.name='search_papers' AND s.error IS NULL
+                    AND s.trace_id=t.trace_id AND s.book=t.book AND s.rowid<t.rowid) LIMIT 1""").fetchone())
+
+
+def checks(folder, *, m2x3=False):
     probe = folder / "probe.json"
     total = Decimal(json.loads(probe.read_text())["cost_rub"]) if probe.exists() else Decimal(0)
     if not total.is_finite() or total < 0:
         raise StopRun("Проверьте цену пробы")
-    for i in range(1, 4):
+    for i in range(1, 2 if m2x3 else 4):
         path = folder / f"check-{i}.sqlite"
         if not path.exists():
             raise StopRun("Запустите bench.preflight")
@@ -95,7 +105,8 @@ def checks(folder):
             if not db.execute("SELECT 1 FROM model_calls WHERE reply_ref IS NOT NULL AND prompt_sha=?",
                               (expected,)).fetchone():
                 raise StopRun("Контрольный ответ получен с другим промптом. Повторите проверку.")
-            if db.execute("SELECT count(DISTINCT name) FROM tool_calls WHERE error IS NULL").fetchone()[0] < 2:
+            found = db.execute("SELECT count(DISTINCT name) FROM tool_calls WHERE error IS NULL").fetchone()[0]
+            if found < 2 and not (m2x3 and opened_abstract(db)):
                 raise StopRun("Нет успешной проверки поиска и открытия статей")
             if not db.execute("SELECT 1 FROM chat_messages WHERE role='assistant'").fetchone():
                 raise StopRun("Нет ответа в проверке поиска")
@@ -108,7 +119,7 @@ def checks(folder):
     return total, reserve
 
 
-async def run(args):
+async def run(args, *, m2x3=False):
     agenda = json.loads(args.plan.read_text(encoding="utf-8"))
     folder = Path("runs/calibration") / agenda["id"]
     folder.mkdir(parents=True, exist_ok=True)
@@ -116,7 +127,7 @@ async def run(args):
     client = model_client()
     # Restrict routing to providers within the price ceiling used by Budget.
     client.extra_body["provider"] = {"order": ["xiaomi", "deepinfra"], "allow_fallbacks": False}
-    preflight, reserve = checks(folder.parent)
+    preflight, reserve = checks(folder.parent, m2x3=m2x3)
     tok = tokenizer()
     with closing(Store(folder / "journal.sqlite", agenda["id"])) as store:
         db = store.db
@@ -135,6 +146,10 @@ async def run(args):
                     prompt_sha=hashlib.sha256(PROMPT.encode()).hexdigest(),
                     simulator_sha=hashlib.sha256(SIMULATOR.encode()).hexdigest(),
                     tokenizer_sha=TOKENIZER_SHA, preflight_rub=str(preflight), reserve_rub=str(reserve))
+        if m2x3:
+            meta["protocol"] = "m2x3"
+            meta["preflight_required"] = 1
+            meta["preflight_journals"] = sorted(p.name for p in folder.parent.glob("check*.sqlite"))
         manifest = folder / "manifest.json"
         if not manifest.exists() or "plan_exchanges" in json.loads(manifest.read_text()):
             meta["plan_exchanges"] = agenda["exchanges"]
