@@ -40,11 +40,11 @@ def chat_text(text, store):
     papers = {}
     for ref in dict.fromkeys(_MARKER.findall(text)):
         row = store.db.execute("""
-            SELECT name,title,authors,year,journal,doi,url,full FROM chat_documents
+            SELECT name,title,authors,year,journal,doi,url,full,accessed FROM chat_documents
             LEFT JOIN chat_papers USING(book,num) WHERE book=? AND num=?
         """, (store.book, ref[1:])).fetchone()
         if row:
-            papers[ref] = dict(zip(("name", "title", "authors", "year", "journal", "doi", "url", "full"), row))
+            papers[ref] = dict(zip(("name", "title", "authors", "year", "journal", "doi", "url", "full", "accessed"), row))
     body, sources = display(text, papers)
     body = reader_text(body, store.source)
     return body + "\n\n### Источники\n\n" + "\n\n".join(sources) if sources else body

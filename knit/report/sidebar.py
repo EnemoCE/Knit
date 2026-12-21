@@ -82,8 +82,12 @@ def thread(row):
 
 
 def tool_content(name, args, result, model=None):
-    if name == "search_papers":
+    if name in ("search_papers","search"):
         title = "Поиск: " + args.get("query", "")
+        if name == "search":
+            source = args.get("source","any")
+            found = str(len(result)) if isinstance(result,list) else "сбой"
+            title = f"Поиск · {source} · {found} · " + args.get("query","")
         lines = []
         for p in result if isinstance(result, list) else []:
             count = token_label(p.get("abstract") or "", model, p.get("abstract_chars"))
@@ -97,6 +101,8 @@ def tool_content(name, args, result, model=None):
         text = ""
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
+        if name in ("open","open_page"):
+            title = "Открыто · " + (result.get("source") or "материал") + " · " + result.get("title","")
         text = "Полный текст" if result.get("full") else "Аннотация"
         count = token_label(result.get("text") or "", model, result.get("text_chars"))
         if count:
@@ -143,7 +149,7 @@ class History(BaseDataLayer):
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper')
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page')
                         ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
                     group = None

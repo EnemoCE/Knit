@@ -102,8 +102,5 @@ async def show_settings(store):
                      description="Введите домен и нажмите Enter. Поиск по своим сайтам платный."),
                 Switch(id="reset_sources",label="Вернуть исходный список",initial=False,
                        description="Ассистент ищет только во включённых источниках")]
-    from importlib.util import find_spec
-    tabs = [report, tab(store)]
-    if find_spec("knit.report.sources"):
-        tabs.append(Tab(id="sources",label="Источники поиска",inputs=options))
+    tabs = [report, tab(store), Tab(id="sources", label="Источники поиска", inputs=options)]
     await cl.ChatSettings(tabs).send()
