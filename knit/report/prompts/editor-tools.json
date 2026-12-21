@@ -82,5 +82,23 @@
         ]
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_title",
+      "description": "Задать название отчёта.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    }
   }
 ]

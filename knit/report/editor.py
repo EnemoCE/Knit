@@ -96,6 +96,9 @@ class Draft:
             text, exchange = self.versions.open_source(args["ref"])
             return dict(text=escape_source(text), exchange=[(a, r, escape_source(t)) for a, r, t in exchange],
                         status=exchange.status, replaced_by=exchange.replaced_by, replaces=exchange.replaces)
+        if name == "set_title":
+            self.title = Report(args["title"].strip(), ()).title
+            return dict(title=self.title)
         key = args["id"]
         ids = [s.id for s in self.sections]
         if key != "new" or name != "write_section":
@@ -142,7 +145,7 @@ class Draft:
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             error = str(exc)
             result = dict(error=error)
-            if name in ("write_section", "delete_section"):
+            if name in ("write_section", "delete_section", "set_title"):
                 self.pending.add(target)
         meta = {k: parent[k] for k in ("trace_id", "temperature", "max_tokens", "prompt_sha")}
         with store.db:
@@ -153,7 +156,7 @@ class Draft:
                            elapsed_ms=time.time_ns()//1_000_000-started, cost_rub=0,
                            outcome=("rejected" if target in self.pending else "error") if error else "ok",
                            state_read=journal.pack({"source": args.get("ref"), "section": args.get("id")}),
-                           state_written=journal.pack({k:v for k,v in result.items() if k in ("written","deleted")}),
+                           state_written=journal.pack({k:v for k,v in result.items() if k in ("written","deleted") or (name == "set_title" and k == "title")}),
                            **meta)
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
