@@ -80,8 +80,25 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                 sources=[row[0] for ref, role, text in store.history(session)
                          if role == "user" and local_question(text) is None
                          for row in store.materials(ref)])
+    opened = 0
+    if guard:
+        # Resume the same billed turn without replaying successful model or tool calls.
+        last = store.db.execute("""
+            SELECT request,error FROM model_calls WHERE trace_id=? AND caller='chat'
+            ORDER BY rowid DESC LIMIT 1
+        """, (trace_id,)).fetchone()
+        if last and last[1]:
+            messages = json.loads(last[0])
+            for data, in store.db.execute("SELECT output FROM tool_calls WHERE trace_id=?", (trace_id,)):
+                remaining = max(0, remaining-1)
+                item = json.loads(data)
+                if isinstance(item, dict) and item.get("ref"):
+                    opened += 1
+                    read["sources"].append(item["ref"])
     while True:
-        params = {"tools": TOOLS} if papers is not None and remaining > 0 else {}
+        params = {"tools": TOOLS} if papers is not None else {}
+        if papers is not None and not remaining:
+            params["tool_choice"] = "none"
         info = journal.metadata(trace_id, messages, temperature=getattr(client, "temperature", None),
                                 max_tokens=(getattr(client, "extra_body", None) or {}).get("max_tokens"),
                                 started_ms=round(time.time()*1000))
@@ -113,8 +130,12 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
                 calls = combined.tool_calls
             if finish in ("length", "content_filter"):
                 error = finish
+            elif calls and not remaining:
+                error = "budget"
             elif calls and params:
                 finish = "tool_calls"
+            elif "<tool_call>" in reply:
+                error = "invalid_tool_call"
             elif not reply.strip() or finish == "tool_calls":
                 error = "empty"
         except asyncio.CancelledError:
@@ -136,10 +157,20 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         results = await asyncio.gather(*(execute(store, papers, user_ref, c, show, info, model)
                                          for c in calls[:remaining]))
         messages.extend(results)
+        for c in calls[remaining:]:
+            messages.append(dict(role="tool", tool_call_id=c["id"], content="Лимит вызовов исчерпан"))
+        remaining = max(0, remaining - len(calls))
         for msg in results:
             item = json.loads(msg["content"])
             if isinstance(item, dict) and item.get("ref"):
                 read["sources"].append(item["ref"])
-        for c in calls[remaining:]:
-            messages.append(dict(role="tool", tool_call_id=c["id"], content="Лимит вызовов исчерпан"))
-        remaining = max(0, remaining - len(calls))
+                opened += 1
+        # The provider may emit pseudo-XML if the tool schema changes part-way.
+        # Report remaining capacity explicitly in the tool results.
+        if results:
+            status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
+            if not remaining:
+                status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
+            elif not opened:
+                status += "Открой релевантные статьи через open_paper по точным id из результатов."
+            results[-1]["content"] += "\n\n" + status

@@ -15,9 +15,9 @@ API = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 TOOLS = [
     {"type": "function", "function": {
         "name": "search_papers",
-        "description": ("Search Europe PMC. Use concise English biomedical terms, quotes for phrases, "
+        "description": ("Europe PMC searches full text. Prefer TITLE_ABS: terms, AUTH: surnames, short English phrases, "
                         "AND between concepts. No personal data, notebook names or chat IDs. "
-                        "Batch independent queries in a single turn."),
+                        "Run 2-3 queries in parallel then open relevant articles before further searches. Avoid exhaustive queries."),
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string"}, "limit": {"type": "integer", "default": 10}},
             "required": ["query"]}}},
@@ -35,7 +35,7 @@ def plain(text):
 
 
 def summary(paper):
-    return {**paper, "abstract": paper["abstract"][:400]}
+    return {**paper, "abstract": paper["abstract"][:260]}
 
 
 class EuropePMC:
@@ -61,6 +61,7 @@ class EuropePMC:
         # Uppercase D1/D2 are receptor names. Lowercase dN are internal addresses.
         if not query.strip() or re.search(r"\bs\d+\.\d+\b|\bd\d+\b|@|sk-", query):
             raise ValueError("Уберите из запроса адреса и личные данные")
+        query = re.sub(r"\b([A-Z_]+):\s+", r"\1:", query)
         r = await self._get("/search", query=query, format="json", resultType="core",
                             pageSize=max(1, min(int(limit), 50)))
         found = []
