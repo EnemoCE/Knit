@@ -28,6 +28,7 @@ from knit.report.titles import generate_title
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
     raise RuntimeError("Вход без пароля разрешён только на localhost")
 load_env()
+accounts.origin.public()
 if not accounts.enabled():
     os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
 setup_sidebar()

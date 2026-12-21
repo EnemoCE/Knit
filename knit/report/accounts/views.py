@@ -2,7 +2,6 @@
 """Same-origin account pages and a gate outside Chainlit's HTTP and Socket.IO routes."""
 import asyncio
 import logging
-import re
 import os
 import secrets
 import smtplib
@@ -19,6 +18,7 @@ from jwt import InvalidTokenError
 from markdown_it import MarkdownIt
 from starlette.requests import HTTPConnection
 
+from . import origin as site
 from . import Accounts, _session, email_address, owner, password_ok
 from .. import dashboard
 from ..store import Store
@@ -37,17 +37,31 @@ class Gate:
             return await self.app(scope, receive, send)
         connection = HTTPConnection(scope)
         ws = scope["type"] == "websocket"
-        host = connection.headers.get("host", "")
+        expected = site.expected(connection)
         origin = connection.headers.get("origin")
-        secure = scope["scheme"] in ("https", "wss")
-        expected = ("https://" if secure else "http://") + host
-        if (not re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?", host) or
+        if (not expected or
                 (origin and origin != expected) or
                 ((ws or scope.get("method") not in ("GET", "HEAD")) and origin != expected)):
             if ws:
                 return await send({"type": "websocket.close", "code": 1008})
             return await Response(status_code=403)(scope, receive, send)
+        if expected == site.public():
+            scope = dict(scope, scheme="wss" if ws else "https")
+            # Chainlit sets Secure only for SameSite=None. Keep Lax and secure all
+            # login, renewal and deletion cookies on this public origin.
+            downstream = send
+
+            async def secure_send(message):
+                if message["type"] == "http.response.start":
+                    headers = [(key, value + b"; Secure" if key.lower() == b"set-cookie"
+                                and b"secure" not in value.lower().split(b"; ") else value)
+                               for key, value in message.get("headers", [])]
+                    message = dict(message, headers=headers)
+                await downstream(message)
+            send = secure_send
         path = scope["path"]
+        if path == "/register" and not site.registration_open() and not ws:
+            return await Response(status_code=404)(scope, receive, send)
         if not ws and path in ("/auth/header","/auth/jwt"):
             return await Response(status_code=404)(scope, receive, send)
         if not ws and path in PUBLIC:
@@ -122,7 +136,11 @@ def page(title, html, *, wide=False, fragment=False):
 
 
 EMAIL = '<label>Почта<input type="email" name="email" autocomplete="email" required maxlength="254"></label>'
-NAV = '<nav><a href="/login">Войти</a><a href="/register">Регистрация</a><a href="/recover">Забыли пароль?</a></nav>'
+
+
+def navigation():
+    register = '<a href="/register">Регистрация</a>' if site.registration_open() else ""
+    return f'<nav><a href="/login">Войти</a>{register}<a href="/recover">Забыли пароль?</a></nav>'
 
 
 def form(path, notice=""):
@@ -137,7 +155,7 @@ def form(path, notice=""):
                     autocomplete="{autocomplete}" minlength="12" maxlength="256"></label>
                     <small>От 12 до 256 символов</small>"""
     return page(title, f'<p>{notice}</p><form method="post" action="{path}">{fields}'
-                f'<button>{title}</button></form>{NAV}', fragment=fragment)
+                f'<button>{title}</button></form>{navigation()}', fragment=fragment)
 
 
 def admin_page(accounts, admin):
@@ -177,6 +195,7 @@ def admin_page(accounts, admin):
 
 
 def install(app):
+    site.registration_open()
     accounts = Accounts()
     if not accounts.demo and not os.getenv("KNIT_SMTP_FROM"):
         raise RuntimeError("Укажите KNIT_SMTP_FROM")
@@ -194,7 +213,8 @@ def install(app):
             token = await asyncio.to_thread(accounts.request, email, action, password)
         if token:
             path = "verify" if action == "register" else "reset"
-            link = f"{request.base_url}{path}#{token}"
+            base = site.public() or str(request.base_url).rstrip("/")
+            link = f"{base}/{path}#{token}"
             if accounts.demo:
                 accounts.preview(token, link)
             else:
@@ -210,7 +230,7 @@ def install(app):
         data = await request.form()
         email, password = inputs(data)
         action = path[1:]
-        address = request.client.host if request.client else "local"
+        address = site.client_address(request)
         if not accounts.limit(address, email or address, action):
             return Response("Слишком много попыток. Попробуйте через 15 минут.", status_code=429)
         if path in ("/verify", "/reset"):
@@ -218,7 +238,7 @@ def install(app):
                 valid = await asyncio.to_thread(accounts.activate, str(data.get("token", "")), password)
             if valid:
                 return form("/login", "Пароль сохранён. Теперь можно войти.")
-            return page("Проверьте ссылку и пароль", "Откройте ссылку из письма ещё раз или запросите новую." + NAV)
+            return page("Проверьте ссылку и пароль", "Откройте ссылку из письма ещё раз или запросите новую." + navigation())
         if path == "/login":
             async with hashes:
                 subject = await asyncio.to_thread(accounts.login, email, password)
@@ -234,8 +254,8 @@ def install(app):
             notice = ("Для сброса пароля обратитесь к владельцу сервера." if action == "recover" else
                       "Попросите администратора передать ссылку для подтверждения регистрации. "
                       "Ссылка действует один час.")
-            return page("Локальная проверка", notice + NAV)
-        return page("Проверьте почту", NOTICE + NAV)
+            return page("Локальная проверка", notice + navigation())
+        return page("Проверьте почту", NOTICE + navigation())
 
     for path in PUBLIC:
         routes.add_api_route(path, access, methods=["GET", "POST"])

@@ -4,12 +4,12 @@ import sys
 from getpass import getpass
 
 from ..llm import load_env
-from . import Accounts
+from . import Accounts, registration_open
 
 if __name__ == "__main__":
     load_env()
     accounts = Accounts()
-    if not accounts.demo:
+    if not accounts.demo and (registration_open() or sys.argv[1:] == ["--reset"]):
         raise SystemExit("Используйте регистрацию и подтверждение по почте.")
     if sys.argv[1:] == ["--reset"]:
         if not sys.stdout.isatty():

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from .origin import registration_open
+
 _session = ContextVar("knit_account", default=None)
 TTL = 3600
 
@@ -107,7 +109,7 @@ class Accounts:
 
     def bootstrap(self, password):
         """One-time local console setup. No web request can claim the demo admin."""
-        if not self.demo or not password_ok(password):
+        if (not self.demo and registration_open()) or not password_ok(password):
             return False
         with self.db() as db:
             return bool(db.execute("""UPDATE accounts SET confirmed=1,password=?
@@ -130,7 +132,7 @@ class Accounts:
         email = email_address(email)
         if not email or action not in ("register", "invite", "recover"):
             return
-        if action == "register" and not password_ok(password):
+        if action == "register" and (not registration_open() or not password_ok(password)):
             return
         candidate = _hash(password) if action == "register" else None
         with self.db() as db:
@@ -159,7 +161,7 @@ class Accounts:
         with self.db() as db:
             row = db.execute("""SELECT * FROM tickets WHERE digest=? AND expires>?""",
                              (key, int(time.time()))).fetchone()
-            if not row:
+            if not row or (row["purpose"] == "register" and not registration_open()):
                 return False
             hashed = _hash(password, row["candidate"])
             if row["candidate"] and not secrets.compare_digest(hashed, row["candidate"]):

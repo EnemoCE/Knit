@@ -114,10 +114,11 @@ def install(app):
     from chainlit.auth import get_current_user
 
     def local(request: Request):
-        if request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
+        expected = accounts.origin.expected(request)
+        if not expected or request.headers.get("origin", expected) != expected:
             raise HTTPException(403)
         if request.method != "GET" and (request.headers.get("x-knit") != "1" or
-                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+                request.headers.get("origin") != expected):
             raise HTTPException(403)
 
     routes = APIRouter(dependencies=[Depends(local), Depends(get_current_user)])
