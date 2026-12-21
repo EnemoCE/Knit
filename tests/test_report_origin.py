@@ -86,3 +86,62 @@ class PublicSite(unittest.TestCase):
                 origin.public()
         with patch.dict(os.environ, KNIT_AUTH="0"), self.assertRaises(ValueError):
             origin.public()
+
+    def test_account_limit_is_checked_before_model_and_reload(self):
+        import asyncio
+        from contextlib import closing
+        from unittest.mock import Mock
+        from knit.report import chat, spend
+        from knit.report.store import Store
+        from knit.report.accounts import budget
+
+        self.assertEqual(budget.default(), 30000)
+        with patch.dict(os.environ, KNIT_USER_BUDGET_RUB="12.05"):
+            self.assertEqual(budget.default(),1205)
+        for bad in ("NaN","-1","1.234","1e10","inf"):
+            with self.assertRaises(ValueError):
+                budget.parse(bad)
+        self.assertTrue(self.index.bootstrap("one time password"))
+        subject = self.index.login(ADMIN, "one time password")
+        client = TestClient(self.client.app, base_url="http://localhost", follow_redirects=False,
+                            headers={"origin":"http://localhost"})
+        self.assertEqual(client.post("/login", data=dict(email=ADMIN, password="one time password")).status_code,303)
+        email = "other@example.test"
+        self.assertTrue(self.index.activate(self.index.request(email,"invite"), "another password"))
+        other = self.index.login(email, "another password")
+        uid = other.split(".")[0]
+        self.assertFalse(self.index.set_budget(other, uid, "9000"))
+        def update(amount):
+            return client.post("/admin",data=dict(action="budget",uid=uid,amount=amount)).status_code
+        self.assertEqual(update("-1"),400)
+        self.assertEqual(update("1,50"),303)
+        self.assertIn('value="1.5"',client.get("/admin").text)
+        self.assertIsNone(self.index.lookup(subject).budget_kopecks)
+        marker = accounts._session.set((self.index,other))
+        self.addCleanup(accounts._session.reset,marker)
+        with closing(Store()) as store, patch.object(spend,"refresh",return_value={
+                "total_rub":1.5,"reserve_rub":0,"balance_rub":None}):
+            session = store.new_session()
+            ref = store.ask(session,"Вопрос")
+            with store.db:
+                store.db.execute("INSERT INTO model_calls(book,caller,cost_rub) VALUES(?,'chat',1.50)",(store.book,))
+            model = Mock(model_name="dummy", extra_body={}, temperature=1)
+            with self.assertRaisesRegex(spend.UserBudgetReached,"Лимит аккаунта исчерпан"):
+                asyncio.run(chat.answer(store,session,ref,model,None))
+            model.astream.assert_not_called()
+            self.assertEqual(update("2"),303)
+            spend.check()
+            self.assertEqual(update("0"),303)
+            with self.assertRaises(spend.UserBudgetReached):
+                spend.check()
+            self.assertEqual(update(""),303)
+            spend.check()
+
+    def test_forwarded_for_ignored_outside_local_proxy(self):
+        from starlette.requests import Request
+        scope = dict(type="http", headers=[(b"x-forwarded-for",b"203.0.113.1")],
+                     client=("192.0.2.1",123))
+        self.assertEqual(origin.client_address(Request(scope)), "192.0.2.1")
+        with patch.dict(os.environ, KNIT_PUBLIC_ORIGIN=""):
+            scope["client"] = ("127.0.0.1",123)
+            self.assertEqual(origin.client_address(Request(scope)), "127.0.0.1")
