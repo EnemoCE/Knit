@@ -259,10 +259,16 @@ def parse(body, source, *, citations=None, require_quotes=False):
             raise ValueError("Лишний закрывающий или неверный тег src")
         start, refs, quote = _opening(body, tag.end())
         close = TAG.search(body, start)
-        if not close:
-            raise ValueError("Незакрытый тег src")
-        if not body.startswith("</src>", close.start()):
-            raise ValueError("Вложенный или неверный тег src")
+        if not close or not body.startswith("</src>", close.start()):
+            line = body.count("\n", 0, tag.start()) + 1
+            if "</src>" not in body[start:]:
+                raise ValueError(
+                    f"Незакрытый тег src в строке {line}. До конца раздела нет ни одного </src>. "
+                    "Закрой каждую ссылку сразу после её текста, до начала следующей. "
+                    'Образец: <src ref="d1" q="фраза из статьи">Утверждение.</src> '
+                    "Сохрани реальные ref и q. Повтори запись всего отклонённого раздела.")
+            raise ValueError(f"Вложенный или неверный тег src. Закрой ссылку из строки {line} "
+                             "тегом </src> до следующей ссылки. Внутри таблицы ссылки не ставь.")
         content = body[start:close.start()]
         pos = close.start() + len("</src>")
         if not any(ch.isalnum() for ch in content):
