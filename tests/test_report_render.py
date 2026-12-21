@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+from datetime import datetime, timezone
 from html import escape
 import json
 from pathlib import Path
@@ -30,8 +31,15 @@ class Render(unittest.TestCase):
         raw = fixture["report"]
         report = Report(raw["title"], tuple(Section(s["title"], s["body"]) for s in raw["sections"]))
         v = self.versions.save(report, "render-fixture", "Пример", ["s1.6"])
-        panel = fragment_html(v, self.store.source)
-        page = page_html(v, self.versions.history(), self.store.source)
+        self.assertNotIn("вымышлены", fragment_html(v, self.store.source))
+        self.assertNotIn("вымышлены", page_html(v, [v], self.store.source))
+        panel = fragment_html(v, self.store.source, demo=True)
+        page = page_html(v, self.versions.history(), self.store.source, demo=True)
+        self.assertLess(page.index("</h1>"), page.index("Оглавление"))
+        self.assertLess(page.index("Оглавление"), page.index("<section"))
+        for sec in v.report.sections:
+            self.assertIn(f'<a href="#{sec.id}">{sec.title}</a>', page)
+            self.assertIn(f'<section id="{sec.id}">', page)
         self.assertIn(panel, page)
         self.assertNotIn("<src", panel)
         self.assertIn("вымышлены", panel)
@@ -63,15 +71,42 @@ class Render(unittest.TestCase):
         self.assertEqual(page.count(f"<p>{escape(attack)}</p>"), 2)
         self.assertNotIn("вымышлены", page)
 
+    def test_preview_whole_sources_once_and_keep_explicit_quotes(self):
+        message = "Я" * 450
+        quote = "Б" * 451
+        material = "А" * 400 + "Не для краткого показа" + quote
+        self.store.ask(self.session, message, [("note", material)])
+        self.store.local_reply(self.session, quote)
+        body = ('<src ref="s1.1 d1">Данные</src> <src ref="d1">Ещё данные</src> '
+                f'<src ref="d1" q="{quote}">Цитата</src> '
+                f'<src ref="s1.2" q="{quote}">Целая реплика с q</src> '
+                '[Сайт](https://example.org)')
+        v = self.versions.save(Report("Анализ", (Section("Метод", body),)), "x", "", [])
+        self.assertNotIn("К сообщению в чате", page_html(v, [v], self.store.source))
+        page = page_html(v, [v], self.store.source, chat_link=lambda ref: f"/chat?m={ref}&show=1")
+        self.assertEqual(page.count(f"весь источник — {len(material)} знаков"), 1)
+        self.assertEqual(page.count("<p>" + "А" * 400 + "…</p>"), 1)
+        self.assertNotIn("Не для краткого показа", page)
+        self.assertIn(f"<p>{message}</p>", page)
+        self.assertEqual(page.count(f"<p>{quote}</p>"), 2)
+        self.assertEqual(page.count("К сообщению в чате"), 2)
+        self.assertIn('href="/chat?m=s1.2&amp;show=1"', page)
+        self.assertNotIn("m=d1", page)
+        self.assertIn('href="https://example.org" target="_blank" rel="noopener noreferrer"', page)
+        self.assertEqual(self.versions.open_source(v.fragments[1])[0], material)
+
     def test_version_selection_and_print_actions(self):
         self.store.ask(self.session, "Тема")
         first = self.versions.save(Report("Было", ()), "a", "Начало", [], .12)
-        self.versions.save(Report("Стало", ()), "b", "Уточнение", ["s1.1"])
+        self.versions.save(Report("Стало", ()), "b", "[sec-1] Уточнение", ["s1.1"])
         page = page_html(first, self.versions.history(), self.store.source)
         self.assertIn("<h1>Было</h1>", page)
         self.assertNotIn("<h1>Стало</h1>", page)
         self.assertIn('href="?version=1" aria-current="page"', page)
         self.assertIn('href="?version=2"', page)
-        for text in ("Версия 1", first.created[:16], "0,12 ₽", "Уточнение", "s1.1",
+        local = datetime.fromisoformat(first.created).replace(tzinfo=timezone.utc).astimezone()
+        self.assertNotIn("[sec-1]", page)
+        self.assertNotIn(" UTC", page)
+        for text in ("Версия 1", local.strftime("%d.%m.%Y %H:%M"), "0,12 ₽", "Уточнение", "s1.1",
                      "window.print()", "?version=1&amp;format=pdf", "@media print", "size:A4"):
             self.assertIn(text, page)

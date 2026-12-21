@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Reader views for a single saved report. All resources are local."""
+from datetime import datetime, timezone
 from functools import cache
 from html import escape
 from pathlib import Path
+import re
 
 from markdown_it import MarkdownIt
 
-from .markup import parse
+from .markup import TAG, _opening, parse
 
 _LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
 
@@ -15,13 +17,18 @@ def _anchor(item):
     return f"{item.ref}:{item.offset}:{item.length}"
 
 
-def _render(version, source):
+def _render(version, source, demo):
     """Generate only links to known fragments. Never load images or interpret raw HTML."""
     md = MarkdownIt("commonmark", {"html": False}).enable("table").disable("image")
     fragments = {}
     parts = [f'<article class="knit-report"><h1>{escape(version.report.title)}</h1>']
-    if version.operation == "render-fixture":
+    if demo:
         parts.append('<p class="notice">Демонстрационный отчёт. Работы и численные данные вымышлены.</p>')
+    if version.report.sections:
+        parts.append('<div class="toc" role="navigation" aria-label="Оглавление"><b>Оглавление</b><ol>')
+        for section in version.report.sections:
+            parts.append(f'<li><a href="#{escape(section.id)}">{escape(section.title)}</a></li>')
+        parts.append("</ol></div>")
     for section in version.report.sections:
         body, refs = parse(section.body, source)
         fragments.update((_anchor(f), f) for f in refs)
@@ -38,7 +45,8 @@ def _render(version, source):
                 elif not href.startswith(("https://", "http://")):
                     token.attrs = {}
                 else:
-                    token.attrSet("rel", "noreferrer")
+                    token.attrSet("target", "_blank")
+                    token.attrSet("rel", "noopener noreferrer")
         parts.append(f'<section id="{escape(section.id)}"><h2>{escape(section.title)}</h2>')
         parts.append(md.renderer.render(tokens, md.options, {}))
         parts.append("</section>")
@@ -46,24 +54,49 @@ def _render(version, source):
     return "\n".join(parts), fragments
 
 
-def fragment_html(version, source):
+def fragment_html(version, source, *, demo=False):
     """For the chat panel, data-ref identifies a message and href its exact excerpt."""
-    return _render(version, cache(source))[0]
+    return _render(version, cache(source), demo)[0]
 
 
-def _sources(fragments, source):
+def _quotes(report):
+    # A saved Fragment has no q flag. An explicit quote can equal the full text.
+    for section in report.sections:
+        for tag in TAG.finditer(section.body):
+            if tag[0] == "<src":
+                _, refs, quote = _opening(section.body, tag.end())
+                if quote is not None:
+                    yield refs[0], quote
+
+
+def _sources(fragments, source, report, chat_link):
     if not fragments:
         return ""
     items = []
+    quoted = set(_quotes(report))
     for anchor, item in fragments.items():
-        _, exchange = source(item.ref)
+        full, exchange = source(item.ref)
         role = next((role for ref, role, _ in exchange if ref == item.ref), None)
         who = {"user": "Пользователь", "assistant": "Ассистент"}.get(role, "Материал")
         if role == "assistant" and getattr(exchange, "replaced_by", None):
             who += " · ответ заменён на " + exchange.replaced_by
-        items.append(f'<li id="{anchor}" tabindex="-1"><strong>{item.ref}</strong> · {escape(who)}'
-                     f'<p>{escape(item.text)}</p></li>')
+        text = item.text
+        if len(text) > 450 and text == full and (item.ref, text) not in quoted:
+            who += f" · весь источник — {len(text)} знаков"
+            text = text[:400].rstrip() + "…"
+        link = chat_link(item.ref) if chat_link and item.ref.startswith("s") else None
+        back = (f' · <a href="{escape(link)}" target="_blank" rel="noopener noreferrer">'
+                'К сообщению в чате</a>') if link else ""
+        items.append(f'<li id="{anchor}" tabindex="-1"><strong>{item.ref}</strong> · {escape(who)}{back}'
+                     f'<p>{escape(text)}</p></li>')
     return '<section id="sources"><h2>Источники</h2><ol>' + "".join(items) + '</ol></section>'
+
+
+def _local(created):
+    time = datetime.fromisoformat(created)
+    if time.tzinfo is None:  # SQLite CURRENT_TIMESTAMP is UTC.
+        time = time.replace(tzinfo=timezone.utc)
+    return time.astimezone().strftime("%d.%m.%Y %H:%M")
 
 
 def _versions(history, current):
@@ -71,17 +104,18 @@ def _versions(history, current):
     for v in reversed(history):
         selected = ' aria-current="page"' if v.number == current else ""
         cost = f"{v.cost_rub:.2f}".replace(".", ",")
+        change = re.sub(r"\[sec-\d+\]\s*", "", v.change)
         causes = " · ".join(escape(ref) for ref in v.triggers)
         links.append(f'<a href="?version={v.number}"{selected}><b>Версия {v.number}</b>'
-                     f'<small>{escape(v.created[:16])} UTC</small>{escape(v.change)}'
+                     f'<small>{_local(v.created)}</small>{escape(change)}'
                      f'<small>{causes + " · " if causes else ""}{cost} ₽</small></a>')
     return '<nav aria-label="Версии"><h2>Версии</h2>' + "".join(links) + "</nav>"
 
 
-def page_html(version, history, source):
+def page_html(version, history, source, *, demo=False, chat_link=None):
     """Standalone snapshot. History is ordered from the earliest to the latest version."""
     source = cache(source)
-    article, fragments = _render(version, source)
+    article, fragments = _render(version, source, demo)
     number = version.number
     title = escape(version.report.title)
     return f"""<!doctype html>
@@ -92,9 +126,9 @@ def page_html(version, history, source):
 <button type="button" onclick="window.print()">Печать</button>
 <a href="?version={number}&amp;format=pdf">Скачать PDF</a></header>
 <div class="layout"><main>
-<div class="meta">Версия {number} · {escape(version.created[:16])} UTC</div>
+<div class="meta">Версия {number} · {_local(version.created)}</div>
 {article}
-{_sources(fragments, source)}
+{_sources(fragments, source, version.report, chat_link)}
 </main>{_versions(history, number)}</div></body></html>"""
 
 
@@ -125,6 +159,10 @@ pre,code{white-space:pre-wrap;background:#f5f6fa;font-size:.92em}
 pre,blockquote{margin:1em 0;padding:.6em 1em}
 blockquote{border-left:3px solid #00ae99}
 .notice{color:#765313;border-left:3px solid #dca539;padding-left:1em;font-size:.9em}
+.toc{font-size:.92em;line-height:1.55;margin:1.5em 0;break-inside:avoid}
+.toc ol{padding-left:1.5em;margin:.35em 0}
+.toc li::marker{color:#62677d}
+section{scroll-margin-top:1.5em}
 table{width:100%;border-collapse:collapse;font-size:.87em;line-height:1.45}
 th,td{text-align:left;vertical-align:top;padding:.65em;border:1px solid #d8dced}
 th{background:#f0f1fc;color:#333964}
@@ -163,6 +201,7 @@ nav [aria-current] b,#sources strong{color:#5045ca}
  header span,.meta{font-size:9pt}
  button,header a,nav{display:none}
  .layout{display:block;padding:10pt 0 0}
+ .toc{font-size:9pt;margin:8pt 0;line-height:1.35}
  h1{font-size:20pt;margin:5pt 0 12pt}
  h2{font-size:14pt;margin:1.2em 0 .45em}
  h3{margin:1em 0 .5em}
