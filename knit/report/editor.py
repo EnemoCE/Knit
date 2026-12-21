@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import journal, spend
-from .markup import ADDRESS, escape_source, parse
+from .markup import ADDRESS, canonical_body, escape_source, parse
 from .bibliography import heading
 from .versions import Report, Section, Versions
 
@@ -162,7 +162,8 @@ class Draft:
         if not section.body:
             raise ValueError("Пустой раздел")
         Report(self.title, (section,))
-        parse(section.body, self.versions.source)
+        body, fragments = canonical_body(section.body, self.versions.source)
+        section = replace(section, body=body)
         validate_tables(section.body)
         if not replay:
             validate_text(section.title, self.versions.source)
@@ -178,6 +179,7 @@ class Draft:
             self.last_new = key
         else:
             self.sections[pos] = section
+        self.quote_matches = [dict(method=f.match, sha256=f.quote_checksum) for f in fragments if f.match != "source"]
         return dict(written=key)
 
     def call(self, store, ref, call, parent, model):
@@ -204,7 +206,8 @@ class Draft:
                            elapsed_ms=time.time_ns()//1_000_000-started, cost_rub=0,
                            outcome=("rejected" if target in self.pending else "error") if error else "ok",
                            state_read=journal.pack({"source": args.get("ref"), "section": args.get("id")}),
-                           state_written=journal.pack({k:v for k,v in result.items() if k in ("written","deleted") or (name == "set_title" and k == "title")}),
+                           state_written=journal.pack({**{k:v for k,v in result.items() if k in ("written","deleted") or (name == "set_title" and k == "title")},
+                                                       **({"quotes": self.quote_matches} if "written" in result and self.quote_matches else {})}),
                            **meta)
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
