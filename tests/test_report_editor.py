@@ -73,7 +73,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TimeoutError):
             await self.run_model(Model(None), "timeout", seconds=.01)
         with self.assertRaises(ValueError):
-            await self.run_model(Model(write('<src ref="s3.2">Б</src>'), "Добавлена Б"), "bad")
+            await self.run_model(Model(write('<src ref="s3.2">Б</src>'), "Добавлена Б","Добавлена Б"), "bad")
         self.assertEqual(self.versions.get(), v)
 
     async def test_outline(self):
@@ -122,7 +122,7 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         second = write("Хороший раздел")
         second["args"]["title"]="Другое"
         with self.assertRaises(ValueError):
-            await self.run_model(Model(write('<src ref="s1.2">.</src>'),second,"Всё хорошо"))
+            await self.run_model(Model(write('<src ref="s1.2">.</src>'),second,"Всё хорошо","Всё хорошо"))
         self.assertIsNone(self.versions.get())
 
     async def test_report_title_is_validated_and_saved_with_sections(self):
@@ -133,3 +133,40 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("заголовок",model.requests[1][-1]["content"])
         self.assertEqual(version.report.title, "Сон и память")
         self.assertEqual(version.number, 1)
+
+    async def test_correction_and_resume(self):
+        bad = write('<src ref="s3.9">Ошибка</src>')
+        model = Model(bad, "Завершено",write("Исправлено"),"Добавлен раздел")
+        result = await self.run_model(model)
+        self.assertIn("Отклонённые",model.requests[2][-1]["content"])
+        self.assertEqual(result.number,1)
+        with self.assertRaises(RuntimeError):
+            await self.run_model(Model(write("Новые данные")), "limit", steps=1)
+        continued = Model("Новые данные сохранены")
+        v = await self.run_model(continued, "continue", resume="limit")
+        self.assertIn("Новые данные",continued.requests[0][-1]["content"])
+        self.assertEqual((v.number,v.report.sections[-1].body),(2,"Новые данные"))
+
+    async def test_skip_twice_failed_then_retry(self):
+        from knit.report.report_queue import configure, drain, failures, pending
+        configure(self.store,start=True)
+        self.store.ask(1,"Дальше")
+        self.store.local_reply(1,"Ответ")
+        model = Model("", "", write("Второй"), "Добавлен второй", write("Первый"), "Восстановлен")
+        with self.assertRaises(RuntimeError):
+            await drain(self.store,lambda:model)
+        await drain(self.store,lambda:model)
+        self.assertEqual(self.versions.get().triggers, ("s1.3","s1.4"))
+        failed = failures(self.store,list(pending(self.store)))
+        self.assertEqual(failed[tuple(self.refs)][0],2)
+        await drain(self.store,lambda:model,retry=True)
+        self.assertFalse(list(pending(self.store)))
+
+    async def test_article_preview_and_full_open(self):
+        store=self.store
+        q=store.ask(1,"статья",[("work","A"*3000+"Конец")])
+        a=store.local_reply(1,"Принято")
+        client=Model(dict(name="open_source",id="open",args={"ref":"d2"}),"Без изменений: повтор")
+        await edit(store,client,[q,a],"preview")
+        self.assertNotIn("Конец",client.requests[0][-1]["content"])
+        self.assertIn("Конец",client.requests[1][-1]["content"])
