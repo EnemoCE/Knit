@@ -32,7 +32,8 @@
             "type": "string"
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "description": "Полный Markdown. Ссылка охватывает сам факт, например <src ref=\"s1.2\">Результат 6 %.</src> Пример ошибки: Результат 6 % <src ref=\"s1.2\">.</src> У каждой таблицы один общий внешний тег src."
           },
           "after": {
             "type": "string"

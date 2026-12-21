@@ -127,7 +127,7 @@ class History(BaseDataLayer):
                     tools = store.db.execute("""
                         SELECT t.span_id,t.name,t.input,t.output,t.created
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? ORDER BY t.started_ms,t.rowid
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper') ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
                     for span, name, args, output, created in tools:
                         title, body = tool_content(name, json.loads(args), json.loads(output))
