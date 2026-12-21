@@ -51,6 +51,7 @@ copyButton.onclick = async () => {
 };
 if (panel === "1") for(const a of document.querySelectorAll(".citation[data-anchor]")) {
   a.addEventListener("click", async e=>{
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     try {
       const response = await fetch("/knit/source?anchor="+encodeURIComponent(a.dataset.anchor));
@@ -58,20 +59,34 @@ if (panel === "1") for(const a of document.querySelectorAll(".citation[data-anch
       const data = await response.json();
       modal.querySelector("h3").textContent="Сообщение в чате";
       modal.querySelector("a").href=data.url;
-      modal.querySelector("div").textContent = data.exchange
-        .map(([,role,text])=>(role==="user"?"Вы":"Ассистент")+"\n"+text).join("\n\n");
+      modal.querySelector("a").hidden=data.index===null;
+      const content = modal.querySelector("div");
+      content.replaceChildren();
+      for (const [ref,role,text] of data.exchange) {
+        content.append((role==="user"?"Вы":"Ассистент")+"\n");
+        const start = ref===data.ref ? text.indexOf(data.text) : -1;
+        if(start<0) content.append(text);
+        else {
+          const mark = document.createElement("mark");
+          mark.textContent = data.text;
+          content.append(text.slice(0,start),mark,text.slice(start+data.text.length));
+        }
+        content.append("\n\n");
+      }
       if (parent!==window) {
-        parent.postMessage({step:data.step,quote:data.text},location.origin);
+        const {step,quote,before,url,index,role,whole}=data;
+        parent.postMessage({step,quote,before,url,index,role,whole},location.origin);
       } else {
         location.assign(data.url);
       }
-    } catch {location.hash=a.hash}
+    } catch {location.assign(a.href)}
   });
 }
 window.addEventListener("message",e=>{
   if(e.origin===location.origin && e.source===parent && e.data?.showExcerpt && !modal.open){
     modal.showModal();
     modal.scrollTop=0;
+    modal.querySelector("mark")?.scrollIntoView({block:"center"});
   }
 });
 if(live==="1") setInterval(async()=>{

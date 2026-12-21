@@ -192,19 +192,44 @@
     #knit-costs p {font-size:13px;line-height:1.5;margin:6px 0 0;opacity:.73}
     @media(max-width:540px){#knit-spending,#knit-report {font-size:12px;padding:6px 4px}}
   `;
-  let focus = location.hash.startsWith("#knit-") ? location.hash.slice(6) : "";
-  function highlight(id,quote) {
-    const el = document.getElementById(id) || document.getElementById("step-"+id);
+  let focus;
+  function highlight({step, quote, before, url, index, role, whole}) {
+    let el = document.getElementById(step) || document.getElementById("step-"+step);
+    if (!el && Number.isInteger(index) && new URL(url,location.href).pathname===location.pathname) {
+      // Chainlit assigns transient IDs until the current chat is reloaded.
+      const candidate = document.querySelectorAll('[data-step-type="user_message"],[data-step-type="assistant_message"]')[index];
+      if (candidate?.dataset.stepType===role+"_message") el=candidate;
+    }
     if (!el) return false;
-    if (window.knitReveal?.(el,quote)) return true;
+    if (quote) return !!window.knitReveal?.(el,quote,before,whole);
     el.scrollIntoView({block:"center",behavior:"smooth"});
     el.classList.add("knit-highlight");
     setTimeout(()=>el.classList.remove("knit-highlight"),4500);
     return true;
   }
+  async function followHash() {
+    focus = null;
+    const hash = location.hash;
+    if (!hash.startsWith("#knit-")) return;
+    const [step, anchor] = hash.slice(6).split("~");
+    if (!anchor) focus={step};
+    else {
+      if (!/^s\d+\.\d+:\d+:\d+$/.test(anchor)) return;
+      try {
+        const response = await fetch("/knit/source?anchor="+encodeURIComponent(anchor),{cache:"no-store"});
+        if (!response.ok) return;
+        const data = await response.json();
+        if (location.hash!==hash || data.step!==step) return;
+        focus=data;
+      } catch { return; }
+    }
+    renderHeader();
+  }
+  window.addEventListener("hashchange", followHash);
   window.addEventListener("message",e=>{
     if(e.origin===location.origin && e.source===frame.contentWindow && e.data?.step) {
-      if(!highlight(e.data.step,e.data.quote)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+      if(!highlight(e.data)) frame.contentWindow.postMessage({showExcerpt:true},location.origin);
+      else if (window.innerWidth<1000) toggle(false);
     }
   });
   function renderHeader() {
@@ -212,9 +237,10 @@
     if (logo && logo.alt!=="Knit") logo.alt="Knit";
     const toolbar=document.querySelector("#readme-button")?.parentElement;
     if(toolbar && !button.isConnected)toolbar.prepend(spending,button);
-    if(focus && highlight(focus)) focus="";
+    if(focus && highlight(focus)) focus=null;
   }
   new MutationObserver(renderHeader).observe(document.body,{childList:true,subtree:true});
+  followHash();
   renderHeader();
   sync();
   setInterval(()=>sync(),3000);
