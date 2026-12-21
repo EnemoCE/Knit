@@ -4,7 +4,7 @@
 
 | Зона | Владелец | Ветки | Файлы и папки | Статус |
 |---|---|---|---|---|
-| Ядро: источники и версии, факты, гибридный поиск, MCP, API | Владислав | `feature/hybrid-rag`, `feature/memory-intelligence` | `knit/` кроме `knit/report/`; тесты этих модулей | предложено |
+| Ядро: источники и версии, факты, гибридный поиск, MCP, API | Владислав | `feature/hybrid-rag`, `feature/memory-intelligence` | `knit/` кроме `knit/report/`; тесты этих модулей | занято |
 | Детерминированная оценка: истории, baseline, трейсы, дашборд, сдачи КТ2–КТ4 | Асадбек | `submission/kt2`…`kt4` в форке, PR №6–8 | `notebook.py`, `agent.py`, `evaluate.py`, `main.py`, `eval/*.jsonl`, `results/` | предложено |
 | Живой отчёт и оценка с моделью в контуре | Никита; агенты Claude (дизайн, тексты, ревью) и Астра (код) | `feature/hybrid-rag-proposal` | `knit/report/`, `bench/`, `eval/dialogs/`, `tests/test_report_*` | занято |
 
