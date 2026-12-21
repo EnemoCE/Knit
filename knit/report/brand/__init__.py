@@ -11,7 +11,7 @@ def install(public):
     copyfile(assets / "help.md", public.parent / "chainlit_ru-Knit.md")
     svg = (assets / "knit.svg").read_text(encoding="utf-8")
     (public / "logo_light.svg").write_text(svg, encoding="utf-8")
-    dark = svg.replace("#171B27", "#F5F6FA").replace("#655CEA", "#9289FF").replace("#00AE99", "#23CCB3")
+    dark = svg.replace("#655CEA", "#9289FF").replace("#00AE99", "#23CCB3")
     (public / "logo_dark.svg").write_text(dark, encoding="utf-8")
     root = ET.fromstring(svg)
     root.remove(root.find("./*[@id='wordmark']"))
