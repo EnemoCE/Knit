@@ -1,0 +1,35 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "record_fact",
+      "description": "Проверить и записать факт из указанного абзаца. Бери ref и quote из одного блока без изменений.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "subject": {"type": "string"},
+          "key": {"type": "string"},
+          "value": {"type": "string"},
+          "ref": {"type": "string"},
+          "quote": {"type": "string"},
+          "as_written": {"type": "string"}
+        },
+        "required": ["subject", "key", "value", "ref", "quote"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "find_facts",
+      "description": "Найти проверенные записи о предмете и расхождения.",
+      "parameters": {
+        "type": "object",
+        "properties": {"subject": {"type": "string"}},
+        "required": ["subject"],
+        "additionalProperties": false
+      }
+    }
+  }
+]

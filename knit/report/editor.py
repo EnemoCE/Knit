@@ -209,7 +209,7 @@ class Draft:
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
 
-async def step(store, client, messages, info, state, ref):
+async def step(store, client, messages, info, state, ref, *, tools=TOOLS, caller="editor"):
     start = time.monotonic()
     elapsed = lambda: round((time.monotonic()-start)*1000)
     usage, calls, text = {}, [], ""
@@ -218,7 +218,7 @@ async def step(store, client, messages, info, state, ref):
     try:
         if store.track_spend:
             spend.check()
-        async for part in client.astream(messages, tools=TOOLS):
+        async for part in client.astream(messages, tools=tools):
             meta = part.response_metadata
             usage.update(meta.get("raw_usage") or {})
             finish = meta.get("finish_reason") or finish
@@ -243,8 +243,8 @@ async def step(store, client, messages, info, state, ref):
     finally:
         output = journal.pack(dict(content=text, tool_calls=calls)) if calls else text
         store.finish(int(ref[1:].split(".")[0]), ref, model, messages, output, usage, elapsed(),
-                     error, caller="editor", ttft_ms=first, finish_reason=finish, meta=info,
-                     state_read=state, tools=TOOLS)
+                     error, caller=caller, ttft_ms=first, finish_reason=finish, meta=info,
+                     state_read=state, tools=tools)
     if error:
         raise RuntimeError(error)
     return text.strip(), calls, model
