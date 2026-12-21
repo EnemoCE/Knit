@@ -1,5 +1,7 @@
 // Chainlit's header_links only supports active links. T4 will supply the report.
 function renderHeader() {
+  const logo = document.querySelector("#welcome-screen img.logo");
+  if (logo && logo.alt !== "Knit") logo.alt = "Knit";
   const toolbar = document.querySelector("#readme-button")?.parentElement;
   if (!toolbar || document.querySelector("#knit-report")) return;
   const report = document.createElement("button");

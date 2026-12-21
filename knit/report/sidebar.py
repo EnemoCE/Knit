@@ -14,6 +14,7 @@ from chainlit.types import PageInfo, PaginatedResponse
 from chainlit.user import PersistedUser
 from fastapi import HTTPException
 
+from . import brand
 from .store import Store, preview
 
 USER = "local"
@@ -21,7 +22,10 @@ USER = "local"
 
 def setup_sidebar():
     public = Path(public_dir)
-    public.mkdir(parents=True, exist_ok=True)
+    brand.install(public)
+    config.ui.description = "Knit — исследовательская тетрадь с поиском по литературе"
+    config.ui.custom_meta_image_url = "/public/logo_light.svg"
+    config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
     shutil.copyfile(Path(__file__).with_name("header.js"), public / "knit-header.js")
     config.ui.default_sidebar_state = "open"
     config.ui.custom_js = "/public/knit-header.js"
