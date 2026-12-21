@@ -16,6 +16,9 @@ from fastapi import HTTPException
 
 from . import brand
 from .store import Store
+from .token_count import token_label
+
+WORK_LABEL = "Ход работы"
 
 USER = "local"
 
@@ -48,6 +51,7 @@ def setup_sidebar():
         title="Переименовать чат", description="Введите новое название.",
         form=dict(name=dict(label="Название", placeholder="Название чата")),
         success="Название изменено", inProgress="Сохраняем")
+    lang["chat"]["messages"]["status"].update(using=" ", used=" ")
     lang["chat"]["input"]["placeholder"] = "Напишите сообщение…"
     lang["chat"]["watermark"] = "Модель может ошибаться. Проверяйте важные сведения."
     config.ui.language = "ru-Knit"
@@ -74,18 +78,26 @@ def thread(row):
                 metadata={"number": number})
 
 
-def tool_content(name, args, result):
+def tool_content(name, args, result, model=None):
     if name == "search_papers":
         title = "Поиск: " + args.get("query", "")
-        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']} · аннотация {p.get('abstract_chars', len(p.get('abstract','')))} зн." for p in result)
-                if isinstance(result, list) else "")
+        lines = []
+        for p in result if isinstance(result, list) else []:
+            count = token_label(p.get("abstract") or "", model, p.get("abstract_chars"))
+            label = f"- [{p['title']}]({p['url']})"
+            if p.get("year"):
+                label += f" · {p['year']}"
+            lines.append(label + (f" · аннотация {count}" if count else ""))
+        text = "\n".join(lines)
     elif not result.get("ref"):
         title = "Не удалось открыть статью " + args.get("id", "")
         text = ""
     else:
         title = "Открыта статья: " + result.get("title", args.get("id", ""))
         text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
-        text += f" · {result.get('text_chars',len(result.get('text','')))} зн."
+        count = token_label(result.get("text") or "", model, result.get("text_chars"))
+        if count:
+            text += " · " + count
     return title, (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
 
@@ -125,15 +137,22 @@ class History(BaseDataLayer):
             for ref, role, text in store.history(row[1]):
                 if role == "assistant":
                     tools = store.db.execute("""
-                        SELECT t.span_id,t.name,t.input,t.output,t.created
+                        SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
                         FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? ORDER BY t.started_ms,t.rowid
+                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper')
+                        ORDER BY t.started_ms,t.rowid
                     """, (store.book, ref))
-                    for span, name, args, output, created in tools:
-                        title, body = tool_content(name, json.loads(args), json.loads(output))
+                    group = None
+                    for span, name, args, output, created, model in tools:
+                        if group is None:
+                            group = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}/work"))
+                            result["steps"].append(dict(id=group, threadId=thread_id, type="tool",
+                                name=WORK_LABEL, output="", defaultOpen=False,
+                                createdAt=created.replace(" ", "T")+"Z", metadata={"icon":"list"}))
+                        title, body = tool_content(name, json.loads(args), json.loads(output), model)
                         result["steps"].append(dict(
                             id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{span}")),
-                            threadId=thread_id, type="tool", name=title, output=body,
+                            threadId=thread_id, parentId=group, type="tool", name=title, output=body, defaultOpen=False,
                             createdAt=created.replace(" ", "T")+"Z", metadata={}))
                 result["steps"].append(dict(
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),

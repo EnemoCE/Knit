@@ -20,7 +20,7 @@ from knit.report import spend
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
-from knit.report.sidebar import History, USER, label, session_for, setup_sidebar, tool_content
+from knit.report.sidebar import History, USER, WORK_LABEL, label, session_for, setup_sidebar, tool_content
 from knit.report.titles import generate_title
 
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
@@ -108,12 +108,20 @@ async def regenerate(action):
 
 async def respond(store, session, ref, client, previous=None):
     steps = []
+    group = None
+    publishing = asyncio.Lock()
 
     async def show_tool(name, args, result):
-        title, text = tool_content(name, args, result)
-        async with cl.Step(name=title, type="tool") as step:
-            step.output = text
-            steps.append(step.id)
+        nonlocal group
+        title, text = await asyncio.to_thread(tool_content, name, args, result, client.model_name)
+        async with publishing:
+            if group is None:
+                group = cl.Step(name=WORK_LABEL, type="tool", default_open=False, icon="list")
+                await group.send()
+                steps.append(group.id)
+            async with cl.Step(name=title, type="tool", parent_id=group.id, default_open=False) as step:
+                step.output = text
+                steps.append(step.id)
 
     reply = cl.Message(content="")
     try:
@@ -132,7 +140,7 @@ async def respond(store, session, ref, client, previous=None):
         await reply.send()
         return
     if previous:
-        for step_id in previous.payload.get("steps", []):
+        for step_id in reversed(previous.payload.get("steps", [])):
             await cl.Step(id=step_id, name="tool", type="tool").remove()
         await previous.remove()
         await cl.Message(content="", id=previous.forId).remove()
