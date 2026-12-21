@@ -9,6 +9,11 @@ from pathlib import Path
 from knit.memory import Memory
 
 
+def preview(question):
+    text = " ".join(question.split())
+    return text[:47].rstrip() + "…" if len(text) > 48 else text or "Новый чат"
+
+
 class Store:
     def __init__(self, path=None, book=None):
         path = Path(path or os.getenv("KNIT_DB", "runs/knit.sqlite"))
@@ -62,11 +67,14 @@ class Store:
                 WHERE book=? AND NOT EXISTS (SELECT 1 FROM chat_threads t
                     WHERE t.book=s.book AND t.session=s.session)
             """, (self.book,))
-        return self.db.execute("""
-            SELECT id, session, COALESCE(title,'Новый чат'), created
-            FROM chat_sessions JOIN chat_threads USING(book,session)
-            WHERE book=? ORDER BY session DESC
-        """, (self.book,)).fetchall()
+        rows = self.db.execute("""
+            SELECT t.id, t.session, t.title, s.created, substr(m.text,1,100)
+            FROM chat_sessions s JOIN chat_threads t USING(book,session)
+            LEFT JOIN chat_messages m ON m.book=s.book AND m.session=s.session AND m.num=1
+            WHERE s.book=? ORDER BY s.session DESC
+        """, (self.book,))
+        return [(uid, n, title or preview(question or ""), created)
+                for uid, n, title, created, question in rows]
 
     def rename(self, thread_id, title, *, manual=True):
         if not title.strip():
@@ -162,20 +170,30 @@ class Store:
         # an old answer must preserve the original text, including for hashes.
         if role == "user":
             exchange = [(ref, role, text)]
-            for address, kind, value in self.history(session):
-                if int(address.split(".")[1]) > num:
-                    if kind == "assistant":
-                        exchange.append((address, kind, value))
-                    break
+            following = self.db.execute("""
+                SELECT ref,role,text FROM chat_messages m WHERE book=? AND session=? AND num>?
+                AND NOT EXISTS(SELECT 1 FROM chat_replacements r
+                    WHERE r.book=m.book AND r.old_ref=m.ref) ORDER BY num LIMIT 1
+            """, (self.book, session, num)).fetchone()
+            if following and following[1] == "assistant":
+                exchange.append(following)
         else:
             exchange = self.db.execute("""
                 SELECT ref,role,text FROM chat_messages WHERE book=? AND session=?
                 AND role='user' AND num<? ORDER BY num DESC LIMIT 1
             """, (self.book, session, num)).fetchall()
-            replaced = self.db.execute(
-                "SELECT 1 FROM chat_replacements WHERE book=? AND old_ref=?",
-                (self.book, ref)).fetchone()
-            exchange.append((ref, "assistant (заменён)" if replaced else role, text))
+            exchange.append((ref, role, text))
+        if exchange[-1][1] == "assistant":
+            address, kind, value = exchange[-1]
+            for old, new in self.db.execute("""
+                SELECT old_ref,new_ref FROM chat_replacements
+                WHERE book=? AND (old_ref=? OR new_ref=?)
+            """, (self.book, address, address)):
+                if old == address:
+                    kind += f" (заменён на {new})"
+                else:
+                    kind += f" (ответ заменён, прежний {old})"
+            exchange[-1] = (address, kind, value)
         return text if body is None else body, exchange
 
     def finish(self, session, user_ref, model, messages, reply, usage, elapsed_ms, error=None,

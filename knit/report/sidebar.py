@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Chainlit's built-in thread history backed only by the Knit journal."""
+import json
+import os
+import shutil
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+from chainlit.config import config, public_dir, config_translation_dir
+
+from chainlit.data.base import BaseDataLayer
+from chainlit.types import PageInfo, PaginatedResponse
+from chainlit.user import PersistedUser
+from fastapi import HTTPException
+
+from .store import Store, preview
+
+USER = "local"
+
+
+def setup_sidebar():
+    public = Path(public_dir)
+    public.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).with_name("header.js"), public / "knit-header.js")
+    config.ui.custom_js = "/public/knit-header.js"
+    # Chainlit 2.12 ships no Russian translation. Its default confirmation
+    # incorrectly says that creating a new chat will erase the existing one.
+    lang = config.load_translation("en-US")
+    lang["navigation"]["newChat"] = dict(button="Новый чат", dialog=dict(
+        title="Начать новый чат?", description="Текущий чат останется в списке слева.",
+        tooltip="Новый чат"))
+    lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить")
+    history = lang["threadHistory"]
+    history["sidebar"].update(title="Чаты", empty="Здесь появятся ваши чаты",
+                              filters=dict(search="Поиск", placeholder="Поиск по чатам…"),
+                              timeframes=dict(today="Сегодня", yesterday="Вчера",
+                                              previous7days="За неделю", previous30days="За месяц"))
+    history["thread"]["menu"]["rename"] = "Переименовать"
+    history["thread"]["actions"]["rename"] = dict(
+        title="Переименовать чат", description="Введите новое название.",
+        form=dict(name=dict(label="Название", placeholder="Название чата")),
+        success="Название изменено", inProgress="Сохраняем")
+    lang["chat"]["input"]["placeholder"] = "Напишите сообщение…"
+    lang["chat"]["watermark"] = "Модель может ошибаться. Проверяйте важные сведения."
+    config.ui.language = "ru-Knit"
+    (Path(config_translation_dir) / "ru-Knit.json").write_text(
+        json.dumps(lang, ensure_ascii=False), encoding="utf-8")
+
+
+def label(ref, files=()):
+    labels = [f"`{ref}`"] if os.getenv("KNIT_DEBUG") == "1" else []
+    labels.extend(f"`{addr}` {name}" for addr, name, _ in files)
+    return "\n\n" + " · ".join(labels) if labels else ""
+
+
+def session_for(store, thread_id):
+    row = store.db.execute("SELECT session FROM chat_threads WHERE book=? AND id=?",
+                           (store.book, thread_id)).fetchone()
+    return row[0] if row else None
+
+
+def thread(row):
+    uid, number, name, created = row
+    return dict(id=uid, createdAt=created.replace(" ", "T") + "Z", name=name,
+                userId=USER, userIdentifier=USER, steps=[], elements=[], tags=[],
+                metadata={"number": number})
+
+
+class History(BaseDataLayer):
+    async def get_user(self, identifier):
+        if identifier == USER:
+            return PersistedUser(id=USER, identifier=USER, createdAt="1970-01-01T00:00:00Z")
+
+    async def create_user(self, user):
+        return await self.get_user(user.identifier)
+
+    async def get_thread_author(self, thread_id):
+        with closing(Store()) as store:
+            return USER if session_for(store, thread_id) else None
+
+    async def list_threads(self, pagination, filters):
+        with closing(Store()) as store:
+            rows = store.threads()
+        if filters.search:
+            rows = [r for r in rows if filters.search.casefold() in r[2].casefold()]
+        if pagination.cursor:
+            start = next((i + 1 for i, r in enumerate(rows) if r[0] == pagination.cursor), 0)
+            rows = rows[start:]
+        page = rows[:pagination.first]
+        return PaginatedResponse(PageInfo(len(rows) > len(page), page[0][0] if page else None,
+                                          page[-1][0] if page else None),
+                                 [thread(row) for row in page])
+
+    async def get_thread(self, thread_id):
+        with closing(Store()) as store:
+            row = next((r for r in store.threads() if r[0] == thread_id), None)
+            if not row:
+                return None
+            result = thread(row)
+            for ref, role, text in store.history(row[1]):
+                result["steps"].append(dict(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),
+                    threadId=thread_id, type=f"{role}_message",
+                    name="Вы" if role == "user" else "Knit", createdAt=result["createdAt"],
+                    output=text + label(ref, store.materials(ref)), metadata={}))
+            return result
+
+    async def update_thread(self, thread_id, name=None, user_id=None, metadata=None, tags=None):
+        with closing(Store()) as store:
+            # Chainlit calls this with the first question and user_id before
+            # first_interaction. Only an explicit rename has a name but no user_id.
+            if user_id == USER:
+                if not session_for(store, thread_id):
+                    store.new_session(thread_id)
+                    store.rename(thread_id, preview(name or ""), manual=False)
+            elif name is not None:
+                if not name.strip():
+                    raise HTTPException(400, "Нужно название чата")
+                store.rename(thread_id, name)
+
+    async def delete_thread(self, thread_id):
+        raise HTTPException(405, "Сообщения сохраняются для ссылок отчёта")
+
+    async def get_favorite_steps(self, user_id):
+        return []
+
+    # Store writes messages and materials itself. Chainlit's UI steps, feedback
+    # and transient attachment previews must never create a second journal.
+    async def _ignore(self, *args, **kwargs):
+        pass
+
+    create_step = update_step = delete_step = _ignore
+    create_element = get_element = delete_element = _ignore
+    close = build_debug_url = delete_feedback = upsert_feedback = _ignore

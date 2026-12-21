@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run from the repository root with chainlit run knit/report/app.py."""
 import asyncio
+import os
+import secrets
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -16,7 +18,13 @@ if __package__ != "knit.report":
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report.llm import RemoteDisabled
 from knit.report.store import Store
+from knit.report.sidebar import History, USER, label, session_for, setup_sidebar
+from knit.report.titles import generate_title
 
+if config.run.host not in ("127.0.0.1", "localhost", "::1"):
+    raise RuntimeError("Вход без пароля разрешён только на localhost")
+os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
+setup_sidebar()
 config.features.edit_message = False
 config.ui.name = "Knit"
 if config.features.spontaneous_file_upload:
@@ -27,8 +35,14 @@ if config.features.spontaneous_file_upload:
 locks = WeakValueDictionary()
 
 
-def label(ref, files=()):
-    return "\n\n" + " · ".join([f"`{ref}`"] + [f"`{addr}` {name}" for addr, name, _ in files])
+@cl.header_auth_callback
+async def login(headers):
+    return cl.User(identifier=USER)
+
+
+@cl.data_layer
+def data_layer():
+    return History()
 
 
 def attachments(elements):
@@ -44,40 +58,71 @@ def attachments(elements):
     return files
 
 
-@cl.on_chat_start
-async def start():
+async def offer_regeneration(address, message_id):
+    action = cl.Action(name="regenerate", label="Сгенерировать заново",
+                       icon="refresh-cw", payload={"ref": address})
+    await action.send(for_id=message_id)
+    cl.user_session.set("regenerate", action)
+
+
+@cl.on_chat_resume
+async def resume(thread):
+    number = thread["metadata"]["number"]
     with closing(Store()) as store:
-        actions = [cl.Action(name="resume", payload={"session": n}, label=f"Сессия {n}")
-                   for n in store.sessions()]
-        hint = "Напишите первое сообщение, чтобы начать новую сессию."
-        if actions:
-            hint += " Или продолжите одну из предыдущих."
-        hint += "\n\nПоиск по материалам без модели — `/тетрадь вопрос`."
-        menu = cl.Message(content=f"**{store.book}** · {hint}", actions=actions)
-        cl.user_session.set("menu", menu)
-        await menu.send()
+        last = store.history(number)[-2:]
+        if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
+            await offer_regeneration(last[-1][0], thread["steps"][-1]["id"])
 
 
-async def select(session):
-    cl.user_session.set("number", session)
-    menu = cl.user_session.get("menu")
-    await menu.remove_actions()
-    menu.actions = []
-    menu.content = f"**Сессия {session}**"
-    await menu.update()
-
-
-@cl.action_callback("resume")
-async def resume(action):
+@cl.action_callback("regenerate")
+async def regenerate(action):
     with closing(Store()) as store:
-        session = action.payload["session"]
-        if cl.user_session.get("number") or session not in store.sessions():
-            return
-        await select(session)
-        for ref, role, text in store.history(session):
-            await cl.Message(content=text + label(ref, store.materials(ref)),
-                             type=f"{role}_message",
-                             author="Вы" if role == "user" else "Knit").send()
+        number = session_for(store, cl.context.session.thread_id)
+        async with locks.setdefault((store.book, number), asyncio.Lock()):
+            last = store.history(number)[-2:]
+            if (len(last) != 2 or last[-1][0] != action.payload["ref"]
+                    or last[-1][1] != "assistant" or local_question(last[0][2]) is not None):
+                await cl.Message(content="Обновите чат. Заменить можно только последний ответ.").send()
+                return
+            try:
+                client = model_client()
+            except (KeyError, RuntimeError, ValueError):
+                await cl.Message(content="Проверьте доступ к модели в .env.").send()
+                return
+            await respond(store, number, last[0][0], client, action)
+
+
+async def respond(store, session, ref, client, previous=None):
+    reply = cl.Message(content="")
+    address, error = await answer(store, session, ref, client, reply.stream_token,
+                                  replace_ref=previous.payload["ref"] if previous else None)
+    if error:
+        reply.content = f"Не удалось получить полный ответ (`{error}`). Повторите запрос."
+        await reply.send()
+        return
+    if previous:
+        await previous.remove()
+        await cl.Message(content="", id=previous.forId).remove()
+    reply.content += label(address)
+    await reply.send()
+    await offer_regeneration(address, reply.id)
+    thread_id = cl.context.session.thread_id
+    if not previous:
+        # Never block the next message while waiting for the title provider.
+        task = asyncio.create_task(update_title(session, thread_id))
+        title_tasks.add(task)
+        task.add_done_callback(title_tasks.discard)
+
+
+title_tasks = set()
+
+
+async def update_title(session, thread_id):
+    with closing(Store()) as store:
+        if await generate_title(store, session, thread_id):
+            # The native sidebar refetches its first page on first_interaction.
+            await cl.context.emitter.emit("first_interaction",
+                                          {"thread_id": thread_id, "interaction": "title-ready"})
 
 
 @cl.on_message
@@ -97,10 +142,12 @@ async def on_message(message):
         await cl.Message(content="Проверьте KNIT_BASE, KNIT_API_KEY и KNIT_MODEL в .env.").send()
         return
     with closing(Store()) as store:
-        session = cl.user_session.get("number")
-        if not session:
-            session = store.new_session()
-            await select(session)
+        thread_id = cl.context.session.thread_id
+        session = session_for(store, thread_id) or store.new_session(thread_id)
+        previous = cl.user_session.get("regenerate")
+        if previous:
+            await previous.remove()
+            cl.user_session.set("regenerate", None)
         # Two tabs may resume the same session. Keep each exchange adjacent.
         async with locks.setdefault((store.book, session), asyncio.Lock()):
             ref = store.ask(session, message.content, files)
@@ -111,10 +158,4 @@ async def on_message(message):
                 address = store.local_reply(session, text)
                 await cl.Message(content=text + label(address)).send()
                 return
-            reply = cl.Message(content="")
-            address, error = await answer(store, session, ref, client, reply.stream_token)
-            if error:
-                reply.content = f"Не удалось получить полный ответ (`{error}`). Повторите запрос."
-            else:
-                reply.content += label(address)
-            await reply.send()
+            await respond(store, session, ref, client)

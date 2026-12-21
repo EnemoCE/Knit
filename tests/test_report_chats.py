@@ -35,19 +35,80 @@ class Chats(unittest.TestCase):
         n = s.new_session()
         q = s.ask(n, "Вопрос")
         old = s.finish(n, q, "m", [], "Первый", {}, 5)
-        self.assertEqual(request(s, n, replace_ref=old)[1:], [{"role":"user","content":"Вопрос"}])
+        self.assertEqual(request(s, n, replace_ref=old)[1:], [{"role": "user", "content": "Вопрос"}])
         s.finish(n, q, "m", [], "", {}, 5, "timeout", replace_ref=old)
         self.assertEqual(s.history(n)[-1][0], old)
         new = s.finish(n, q, "m", [], "Второй", {}, 5, replace_ref=old)
         newest = s.finish(n, q, "m", [], "Третий", {}, 5, replace_ref=new)
         self.assertEqual(newest, "s1.4")
         self.assertEqual([m["content"] for m in request(s, n)[1:]], ["Вопрос", "Третий"])
-        self.assertEqual(s.source(q)[1], s.history(n))
-        self.assertEqual(s.source(newest)[1], s.history(n))
+        active = [(q, "user", "Вопрос"), (newest, "assistant (ответ заменён, прежний s1.3)", "Третий")]
+        self.assertEqual(s.source(q)[1], active)
+        self.assertEqual(s.source(newest)[1], active)
         self.assertEqual(Versions(s).open_source(old),
-                         ("Первый", [(q, "user", "Вопрос"), (old, "assistant (заменён)", "Первый")]))
+                         ("Первый", [(q, "user", "Вопрос"), (old, "assistant (заменён на s1.3)", "Первый")]))
         with self.assertRaisesRegex(ValueError, "последний ответ"):
             s.finish(n, q, "m", [], "Поздний", {}, 5, replace_ref=old)
         s.ask(n, "Ещё вопрос")
         with self.assertRaises(ValueError):
             s.finish(n, q, "m", [], "Поздний", {}, 5, replace_ref=newest)
+
+    def test_existing_chats_get_question_preview(self):
+        s = self.store
+        n = s.new_session()
+        s.ask(n, "Что  известно\nо дофамине? " + "детали " * 20)
+        with s.db:
+            s.db.execute("DELETE FROM chat_threads")
+        old, = s.threads()
+        self.assertEqual(old, s.threads()[0])
+        self.assertTrue(old[2].startswith("Что известно о дофамине?"))
+        self.assertLessEqual(len(old[2]), 48)
+        self.assertTrue(old[2].endswith("…"))
+
+
+class Titles(unittest.IsolatedAsyncioTestCase):
+    async def test_title_trigger_and_local_exclusion(self):
+        from types import SimpleNamespace
+        from knit.report.titles import generate_title
+
+        class Model:
+            async def astream(self, messages):
+                yield SimpleNamespace(text="Три слова здесь.", response_metadata={
+                    "raw_usage": {"cost": 0.01, "prompt_tokens": 23, "completion_tokens": 5}})
+
+        with closing(Store(":memory:")) as s:
+            n = s.new_session("abc")
+            s.ask(n, "/тетрадь конфиденциально")
+            s.local_reply(n, "Частные данные")
+            s.ask(n, "Методика")
+            s.local_reply(n, "Описание")
+            self.assertFalse(await generate_title(s, n, "abc", Model()))
+            s.ask(n, "Ограничения")
+            s.local_reply(n, "Оговорки")
+            self.assertTrue(await generate_title(s, n, "abc", Model()))
+            self.assertEqual(s.threads()[0][2], "Три слова здесь")
+            row, = s.db.execute("SELECT caller,request,cost_rub,reply_ref FROM model_calls")
+            self.assertEqual((row[0], row[2], row[3]), ("title", 0.01, None))
+            self.assertNotIn("конфиденциально", row[1])
+            self.assertNotIn("Частные", row[1])
+            self.assertEqual(len(s.history(n)), 6)
+            s.rename("abc", "Свой выбор")
+            self.assertFalse(await generate_title(s, n, "abc", Model()))
+            self.assertEqual(s.threads()[0][2], "Свой выбор")
+
+    async def test_title_failure_keeps_preview(self):
+        from knit.report.titles import generate_title
+
+        class Broken:
+            def astream(self, messages):
+                raise TimeoutError("sensitive")
+
+        with closing(Store(":memory:")) as s:
+            n = s.new_session("abc")
+            for q in ["Сравнение", "Уточнение"]:
+                s.ask(n, q)
+                s.local_reply(n, "Ответ")
+            self.assertFalse(await generate_title(s, n, "abc", Broken()))
+            self.assertEqual(s.threads()[0][2], "Сравнение")
+            self.assertEqual(s.db.execute("SELECT error FROM model_calls").fetchone()[0],
+                             "TimeoutError")

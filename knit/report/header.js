@@ -1,0 +1,17 @@
+// Chainlit's header_links only supports active links. T4 will supply the report.
+function renderHeader() {
+  const toolbar = document.querySelector("#readme-button")?.parentElement;
+  if (!toolbar || document.querySelector("#knit-report")) return;
+  const report = document.createElement("button");
+  report.id = "knit-report";
+  report.textContent = "Отчёт";
+  report.disabled = true;
+  report.title = "появится после первого обновления";
+  report.style.cssText = "font-size:.875rem;opacity:.65;cursor:help;padding:.5rem";
+  toolbar.prepend(report);
+}
+const style = document.createElement("style");
+style.textContent = "#delete-thread { display:none }";
+document.head.append(style);
+new MutationObserver(renderHeader).observe(document.body, { childList: true, subtree: true });
+renderHeader();
