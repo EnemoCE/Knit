@@ -180,7 +180,7 @@ def _versions(history, current, source):
     return '<nav aria-label="Версии"><h2>Версии</h2>' + "".join(links) + "</nav>"
 
 
-def page_html(version, history, source, *, demo=False, chat_link=None):
+def page_html(version, history, source, *, demo=False, chat_link=None, history_panel=None):
     """Standalone snapshot. History is ordered from the earliest to the latest version."""
     source = cache(source)
     article = _render(version, source, demo, chat_link)
@@ -196,7 +196,7 @@ def page_html(version, history, source, *, demo=False, chat_link=None):
 <div class="layout"><main>
 <div class="meta">Версия {number} · {_local(version.created)}</div>
 {article}
-</main>{_versions(history, number, source)}</div><script>{CITATION_JS}</script></body></html>"""
+</main>{history_panel or _versions(history, number, source)}</div><script>{CITATION_JS}</script></body></html>"""
 
 
 _STYLE = """
