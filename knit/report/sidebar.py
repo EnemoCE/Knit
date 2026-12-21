@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Chainlit's built-in thread history backed only by the Knit journal."""
+import asyncio
 import hashlib
 import json
 import os
@@ -122,6 +123,88 @@ def tool_content(name, args, result, model=None):
     return title, (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
 
+def _current(book, number):
+    from .chat_progress import current
+    return current(book, number)
+
+
+def _tools(store, thread_id, ref, *, pending=False):
+    # Pick exactly one chat call. Joining all calls on a trace would multiply
+    # every tool by the number of intermediate requests in the same answer.
+    column = "user_ref" if pending else "reply_ref"
+    call = store.db.execute(f"""
+        SELECT trace_id,model FROM model_calls
+        WHERE book=? AND {column}=? AND caller='chat' ORDER BY rowid DESC LIMIT 1
+    """, (store.book, ref)).fetchone()
+    if not call:
+        return
+    trace, model = call
+    tools = store.db.execute("""
+        SELECT span_id,name,input,output,created FROM tool_calls
+        WHERE book=? AND trace_id=? AND name IN ('search_papers','open_paper','search','open','open_page','note')
+        ORDER BY started_ms,rowid
+    """, (store.book, trace))
+    group = None
+    for span, name, args, output, created in tools:
+        when = created.replace(" ", "T") + "Z"
+        if group is None:
+            group = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{trace}/work"))
+            yield dict(id=group, threadId=thread_id, type="tool", name=WORK_LABEL,
+                       output="", defaultOpen=False, createdAt=when, metadata={"icon":"list"})
+        title, body = tool_content(name, json.loads(args), json.loads(output), model)
+        yield dict(id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{span}")),
+                   threadId=thread_id, parentId=group, type="tool", name=title,
+                   output=body, defaultOpen=False, createdAt=when, metadata={})
+
+
+async def refresh_pending(thread):
+    """Follow a resumed question without starting a second model call or overwriting a new turn."""
+    from chainlit.context import context
+
+    pending = thread["metadata"].get("pending_ref")
+    if not pending:
+        return
+    number, thread_id = thread["metadata"]["number"], thread["id"]
+    session = context.session
+    socket_id = session.socket_id
+    task = session.current_task
+    status = thread["steps"][-1]
+    # Chainlit emits the initial resume_thread *after* on_chat_resume returns.
+    await asyncio.sleep(0.5)
+    while (session.thread_id == thread_id and session.socket_id == socket_id
+           and session.current_task is task):
+        try:
+            if identifier_for_request() != thread["userIdentifier"]:
+                return
+            with closing(Store()) as store:
+                if session_for(store, thread_id) != number:
+                    return
+                rows = store.db.execute("""
+                    SELECT ref,role FROM chat_messages WHERE book=? AND session=?
+                    ORDER BY num DESC LIMIT 2""", (store.book, number)).fetchall()
+                if not rows:
+                    return
+                if rows[0] == (pending, "user"):
+                    active = _current(store.book, number)
+                elif rows[0][1] == "assistant" and rows[1:] == [(pending, "user")]:
+                    active = None
+                else:
+                    return
+            if not active:
+                updated = await History().get_thread(thread_id)
+                if updated and updated["steps"] != thread["steps"]:
+                    await context.emitter.resume_thread(updated)
+                    if not updated["metadata"].get("pending_ref"):
+                        return updated
+                return
+            if status["output"] != active:
+                status = dict(status, output=active)
+                await context.emitter.update_step(status)
+        except PermissionError:
+            return  # Revoked during generation.
+        await asyncio.sleep(2)
+
+
 class History(BaseDataLayer):
     async def get_user(self, identifier):
         if identifier == identifier_for_request():
@@ -156,32 +239,26 @@ class History(BaseDataLayer):
             result = thread(row)
             dates = dict(store.db.execute(
                 "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
-            for ref, role, text in store.history(row[1]):
+            messages = store.history(row[1])
+            for ref, role, text in messages:
                 if role == "assistant":
                     text = chat_text(text, store)
-                    tools = store.db.execute("""
-                        SELECT t.span_id,t.name,t.input,t.output,t.created,m.model
-                        FROM tool_calls t JOIN model_calls m ON m.trace_id=t.trace_id AND m.book=t.book
-                        WHERE m.book=? AND m.reply_ref=? AND t.name IN ('search_papers','open_paper','search','open','open_page','note')
-                        ORDER BY t.started_ms,t.rowid
-                    """, (store.book, ref))
-                    group = None
-                    for span, name, args, output, created, model in tools:
-                        if group is None:
-                            group = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}/work"))
-                            result["steps"].append(dict(id=group, threadId=thread_id, type="tool",
-                                name=WORK_LABEL, output="", defaultOpen=False,
-                                createdAt=created.replace(" ", "T")+"Z", metadata={"icon":"list"}))
-                        title, body = tool_content(name, json.loads(args), json.loads(output), model)
-                        result["steps"].append(dict(
-                            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{span}")),
-                            threadId=thread_id, parentId=group, type="tool", name=title, output=body, defaultOpen=False,
-                            createdAt=created.replace(" ", "T")+"Z", metadata={}))
+                    result["steps"].extend(_tools(store, thread_id, ref))
                 result["steps"].append(dict(
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),
                     threadId=thread_id, type=f"{role}_message",
                     name="Вы" if role == "user" else "Knit", createdAt=dates[ref].replace(" ", "T")+"Z",
                     output=text + label(ref, store.materials(ref)), metadata={}))
+            if messages and messages[-1][1] == "user":
+                ref = messages[-1][0]
+                result["metadata"]["pending_ref"] = ref
+                result["steps"].extend(_tools(store, thread_id, ref, pending=True))
+                status = _current(store.book, row[1])
+                result["steps"].append(dict(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}/status")),
+                    threadId=thread_id, type="assistant_message", name="Knit",
+                    createdAt=dates[ref].replace(" ", "T")+"Z", metadata={},
+                    output=status or "Ответ не сохранён. Можно повторить вопрос."))
             return result
 
     async def update_thread(self, thread_id, name=None, user_id=None, metadata=None, tags=None):
