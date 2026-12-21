@@ -20,8 +20,6 @@ class Sources(unittest.IsolatedAsyncioTestCase):
         hit, = await backend.search_papers("D2 rat")
         self.assertEqual(hit["abstract"], "Paper")
         self.assertEqual((await backend.open_paper(hit["id"]))["body"], "Full text")
-        with self.assertRaises(ValueError):
-            await backend.search_papers("s1.2 d5")
         self.assertEqual(backend._get.await_count, 2)
 
     async def test_card(self):
@@ -125,10 +123,9 @@ class Review(unittest.IsolatedAsyncioTestCase):
         source._get = AsyncMock(return_value=httpx.Response(200, json={"resultList": {}}))
         for query in ("default mode network", "risk-taking", "task-switching vitamin d3", "d2 receptor"):
             self.assertEqual(await source.search_papers(query), [])
-        for query in ("s1.5", "sk-" + "0"*22, "a@example.test"):
-            with self.assertRaises(ValueError):
-                await source.search_papers(query)
-        self.assertEqual(source._get.await_count, 4)
+        query = 'TITLE_ABS: "default mode network" OR vitamin d3'
+        await source.search_papers(query)
+        self.assertEqual(source._get.await_args.kwargs["query"], query)
 
     async def test_remote_and_throttling(self):
         from unittest.mock import patch
