@@ -114,7 +114,37 @@ class Navigation(unittest.TestCase):
             claims.note(s,ref,thread,"idea")
             return key
 
-    def test_controls_and_isolation(self):
+    @patch.object(web.queue, "schedule")
+    def test_change_report_requires_consent_for_unread_answers(self, schedule):
+        first = self.publish("one")
+        second = self.publish("two")
+        with closing(Store()) as s:
+            s.local_reply(1, "Ответ для отчёта")
+        url = "/knit/nav?thread=one"
+        def bind(**fields):
+            return self.client.post("/knit/bind?thread=one", headers=self.headers,
+                                    json={"report_id":second, **fields}).json()
+        forged = self.client.post(url, headers=self.headers, json={"action":"bind", "report_id":second})
+        self.assertEqual(forged.status_code,409)
+        self.assertEqual(bind(), {"count":1})
+        self.assertEqual(self.client.get(url).json()["current"],first)
+        schedule.assert_not_called()
+        self.assertEqual(bind(confirmed=1)["report_id"],second)
+        schedule.assert_called_once()
+        schedule.reset_mock()
+        data = self.client.get(url).json()
+        self.assertEqual(data["current"],second)
+        note, = [n for n in data["notes"] if n["report_id"]==second]
+        self.assertEqual(note["text"],"two")
+        data = self.client.post(url,headers=self.headers,json={"action":"revoke","id":note["id"]}).json()
+        self.assertEqual([n["text"] for n in data["notes"]],["one"])
+        self.assertFalse(data["decisions"])
+        self.assertFalse(data["choices"])
+        self.assertFalse(data["history"])
+        schedule.assert_not_called()
+
+    @patch.object(web.queue, "schedule")
+    def test_controls_and_isolation(self, schedule):
         first = self.publish("первый")
         second = self.publish("второй")
         foreign = self.publish("закрытый","other")
@@ -145,3 +175,4 @@ class Navigation(unittest.TestCase):
         data = post(action="archive",report_id=first).json()
         self.assertIsNone(data["current"])
         self.assertEqual([r["id"] for r in data["reports"]], [second])
+        schedule.assert_not_called()

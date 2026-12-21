@@ -53,7 +53,7 @@
   const notice = panel.querySelector("[role=status]");
   const thread = () => location.pathname.match(/^\/thread\/([^/]+)/)?.[1] || "";
   const endpoint = action => "/knit/"+action+"?thread="+encodeURIComponent(thread());
-  let data, signature, sync, fetching=false, busy=false, previous="", lastRead=0;
+  let data, signature, sync, reading, busy=false, previous="", lastRead=0, shownThread;
 
   function el(parent, tag, text) {
     const node = document.createElement(tag);
@@ -105,8 +105,11 @@
       el(title,"small",r.size);
       link(item,"Открыть",r.url);
       if(!current) {
-        const bind=button(item,"Привязать к этому чату",()=>sync?.("bind",{report_id:r.id}));
-        bind.disabled=!thread() || !sync;
+        const owner=shownThread;
+        const bind=button(item,"Привязать к этому чату",()=>{
+          if(owner && owner===thread()) sync?.("bind",{report_id:r.id});
+        });
+        bind.disabled=!owner || owner!==thread() || !sync;
         if(bind.disabled) bind.title="Сначала откройте чат";
       }
       button(item,"Переименовать",()=>{
@@ -134,7 +137,7 @@
       if(confirm("Отозвать запись из памяти тетради?")) change({action:"revoke",id:item.id});
     });
   }
-  function queue(parent, groups, conflicts, opened) {
+  function queue(parent, groups, conflicts, opened, checked) {
     const count=groups.reduce((n,g)=>n+g.items.length, conflicts.length);
     if(!count) return;
     const waiting=row(parent,"pending","Ждут решения: "+count,opened);
@@ -149,6 +152,8 @@
         const check=el(label,"input");
         check.type="checkbox";
         check.value=item.id;
+        check.dataset.choice=JSON.stringify([group.report_id,group.version,item.id]);
+        check.checked=checked.has(check.dataset.choice);
         label.append(document.createTextNode(item.text));
       }
       el(entry,"small","Неотмеченные выводы будут отклонены.");
@@ -158,21 +163,26 @@
         change({action:"decide",report_id:group.report_id,version:group.version,shown,selected:ids});
       });
       entry.onchange=()=>{save.textContent=selected().length?"Сохранить выбранные":"Отклонить все"};
+      entry.onchange();
       button(entry,"Скрыть",()=>{entry.open=false});
     }
+  }
+  function checkedItems(box) {
+    return new Set(Array.from(box.querySelectorAll("input:checked"),item=>item.dataset.choice));
   }
   function noteList() {
     if (!data) return;
     const relevant=item=>scope.value==="all" || (data.current && data.current===item.report_id);
     const rows=data.notes.filter(item=>relevant(item) && (!kind.value || item.kind===kind.value));
-    const opened=updateList(notes,rows.length);
-    queue(notes,data.pending.filter(relevant),[],opened);
+    const checked=checkedItems(notes), opened=updateList(notes,rows.length);
+    queue(notes,data.pending.filter(relevant),[],opened,checked);
     for(const item of rows) claim(notes,item);
     if(!rows.length) el(notes,"small","Записей пока нет");
   }
   function decisionList() {
+    const checked=checkedItems(decisions);
     const opened=updateList(decisions,data.choices.length+data.decisions.length+data.history.length);
-    queue(decisions,data.pending,data.conflicts,opened);
+    queue(decisions,data.pending,data.conflicts,opened,checked);
     for(const item of data.decisions) claim(decisions,item);
     for(const item of data.choices) {
       const card=el(decisions,"article");
@@ -189,7 +199,8 @@
   }
   function draw(next) {
     const key=JSON.stringify(next);
-    if(key===signature) return;
+    if(key===signature && shownThread===thread()) return;
+    shownThread=thread();
     signature=key;
     data=next;
     reportList(); noteList(); decisionList();
@@ -199,8 +210,9 @@
     notice.hidden=false;
   }
   async function change(body) {
-    if(busy) return;
+    if(busy || shownThread!==thread()) return;
     busy=true;
+    reading?.abort();
     const path=endpoint("nav");
     try {
       const r=await fetch(path,{method:"POST",headers:{"X-Knit":"1","Content-Type":"application/json"},
@@ -212,19 +224,34 @@
       previous="";
       sync?.();
     } catch(err) { error(err); }
-    finally {busy=false;}
+    finally {
+      busy=false;
+      if(path!==endpoint("nav")) refresh(true);
+    }
   }
-  async function refresh() {
-    if (busy || fetching || !panel.isConnected || document.hidden) return;
-    fetching=true;
-    const path=endpoint("nav"), prior=signature;
+  async function refresh(force=false) {
+    if (busy || !panel.isConnected || document.hidden || (reading && !force)) return;
+    reading?.abort();
+    const request=reading=new AbortController(), path=endpoint("nav");
+    const timer=setTimeout(()=>request.abort(),10000);
     try {
-      const r=await fetch(path,{cache:"no-store"});
+      const r=await fetch(path,{cache:"no-store",signal:request.signal});
       if(!r.ok) throw Error("Не удалось обновить панели.");
       const result=await r.json();
-      if(path===endpoint("nav") && !busy && prior===signature) {notice.hidden=true; draw(result);}
-    } catch(err) { error(err); }
-    finally {fetching=false; lastRead=Date.now();}
+      if(path===endpoint("nav") && !busy && reading===request && !request.signal.aborted) {
+        notice.hidden=true;
+        draw(result);
+        lastRead=Date.now();
+      }
+    } catch(err) {
+      if(reading===request && !busy && path===endpoint("nav")) {
+        previous="";
+        error(request.signal.aborted ? Error("Панели не ответили вовремя.") : err);
+      }
+    } finally {
+      clearTimeout(timer);
+      if(reading===request) reading=null;
+    }
   }
   function attach() {
     const history=document.querySelector("#thread-history");
@@ -241,7 +268,7 @@
     if (!sync && data) { sync=request; reportList(); }
     sync=request;
     const key=JSON.stringify([thread(),state.report_id,state.version,state.findings?.map(i=>i.id)]);
-    if(previous!==key || Date.now()-lastRead>10000 || panel.querySelector("details[open]")) refresh();
+    if(previous!==key || Date.now()-lastRead>10000 || panel.querySelector("details[open]")) refresh(previous!==key);
     previous=key;
   }};
   new MutationObserver(attach).observe(document.body,{childList:true,subtree:true});
