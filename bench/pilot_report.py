@@ -10,9 +10,7 @@ from statistics import mean
 from .export import reader_text
 from .limits import spent, unknown_reserve
 
-# Keep the schema of knit_eval.report in PR 10 until its package lands in develop.
-FIELDS = ("protocol", "dataset_sha256", "split", "case", "step", "method", "adapter_version",
-          "repeat", "expected", "actual", "passed", "ms", "cost_usd", "trace_id")
+from knit_eval.report import QUESTION_FIELDS as FIELDS
 
 
 def correct(row, q):

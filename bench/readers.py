@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """M1. Screen with two separate calls, then test the same keys on increasing context."""
-import argparse
 import asyncio
 import hashlib
 import json
@@ -8,7 +7,6 @@ import os
 import re
 import time
 from contextlib import closing
-from decimal import Decimal
 from pathlib import Path
 
 from knit.report import journal, spend
@@ -152,22 +150,10 @@ async def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dialog", type=Path, required=True)
-    parser.add_argument("--questions", type=Path, default=OUT/"questions.json")
-    parser.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
-    parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--max-rub", type=Decimal, default=Decimal(300))
-    args = parser.parse_args()
-    if args.repeats < 1 or not args.max_rub.is_finite() or not 0 < args.max_rub <= 300:
-        parser.error("Нужны положительное число повторов и предел не выше 300 ₽")
-    try:
-        asyncio.run(run(args))
-    except (StopRun, spend.BudgetReached) as exc:
-        data = spend.refresh()
-        raise SystemExit(f"{exc}. Подтверждено в этой копии {data['total_rub']} ₽. "
-                         f"Остаток по последнему ответу — {data['balance_rub']} ₽. "
-                         "Повторите команду для продолжения.") from None
+    # Keep the historical M1 CSV reader available for regression tests only.
+    # A CLI invocation always uses the current open-response protocol.
+    from .m1b import main as open_exam
+    open_exam()
 
 
 if __name__ == "__main__":

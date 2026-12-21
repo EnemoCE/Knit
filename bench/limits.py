@@ -4,6 +4,10 @@ import json
 import os
 from decimal import Decimal
 
+JUDGE = "deepseek-v4-pro-0813"
+# Ceiling across routes at https://aitunnel.ru/models/deepseek-v4-pro-0813
+JUDGE_INPUT = Decimal("0.000264")
+JUDGE_OUTPUT = Decimal("0.000860")
 CONTEXT = 1_048_576
 OUTPUT = 131_072
 INPUT_RATE = Decimal("0.000087")
@@ -33,11 +37,14 @@ def unknown_reserve(db):
     # A transport failure can hide the provider's final usage. Charge its full
     # conservative reservation against the limit, separately from known costs.
     total = Decimal(0)
-    for raw, limit, error in db.execute(
-            "SELECT request,max_tokens,error FROM model_calls WHERE cost_rub IS NULL"):
+    names = {row[1] for row in db.execute("PRAGMA table_info(model_calls)")}
+    field = "model" if "model" in names else "'mimo-v2.6-pro'"
+    for raw, limit, error, model in db.execute(
+            f"SELECT request,max_tokens,error,{field} FROM model_calls WHERE cost_rub IS NULL"):
         if not limit or not error:
             raise StopRun("Нет цены завершённого вызова")
-        total += (len(raw.encode())+4096)*INPUT_RATE + limit*OUTPUT_RATE + Decimal("0.10")
+        inp, out = (INPUT_RATE, OUTPUT_RATE) if model == "mimo-v2.6-pro" else (JUDGE_INPUT, JUDGE_OUTPUT)
+        total += (len(raw.encode())+4096)*inp + limit*out + Decimal("0.10")
     return total
 
 
