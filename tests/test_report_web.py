@@ -14,6 +14,21 @@ from knit.report.versions import Report, Versions, Section
 
 
 class ReportPage(unittest.TestCase):
+    def test_manual_report_controls(self):
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        state = self.client.get("/knit/status").json()["rebuild"]
+        self.assertTrue(state["available"])
+        self.assertFalse(state["active"])
+        with patch.object(web.rebuild,"start") as start, patch.object(web.rebuild,"stop") as stop:
+            for name in ("repeat",):
+                self.assertEqual(self.client.post("/knit/"+name).status_code,403)
+                self.assertEqual(self.client.post("/knit/"+name,headers=headers).status_code,200)
+                start.assert_called_once()
+            start.side_effect = RuntimeError("Редактор уже работает")
+            self.assertEqual(self.client.post("/knit/repeat",headers=headers).status_code,409)
+            self.assertEqual(self.client.post("/knit/stop",headers=headers).status_code,200)
+            stop.assert_called_once()
+
     def setUp(self):
         from chainlit.auth import get_current_user
         root = TemporaryDirectory()

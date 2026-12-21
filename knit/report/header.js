@@ -2,7 +2,7 @@
   const panel = document.createElement('aside');
   panel.id = "knit-panel";
   panel.hidden = true;
-  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-retry" hidden>Повторить</button><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><p></p><iframe title="Отчёт Knit" hidden></iframe>';
+  panel.innerHTML = '<header><b>Отчёт</b><span role="status"></span><button id="knit-close" aria-label="Закрыть отчёт">✕</button></header><div class="knit-actions"><button id="knit-retry">Обновить отчёт ещё раз</button><button id="knit-stop" hidden>Остановить</button></div><p></p><iframe title="Отчёт Knit" hidden></iframe>';
   const frame = panel.querySelector("iframe");
   const offer = document.createElement('section');
   offer.id = "knit-offer";
@@ -17,7 +17,10 @@
     #knit-panel:not([hidden]) {display:flex;flex-direction:column;position:fixed;inset:0 0 0 auto;width:var(--knit-panel)}
     #knit-panel header {display:flex;align-items:center;padding:10px 16px;gap:12px;border-bottom:1px solid #dddfea}
     #knit-panel header span {font-size:13px;color:#6257c9;margin-right:auto}
-    #knit-panel p {padding:24px}
+    #knit-panel p {padding:12px 20px}
+    .knit-actions {padding:10px 14px 0;display:flex;flex-wrap:wrap;gap:6px}
+    #knit-panel .knit-actions button {color:#493eb3;background:#f3f1ff;font-size:13px}
+    #knit-panel button:disabled {opacity:.55;cursor:default}
     #knit-panel iframe {width:100%;flex:1;border:0}
     #knit-offer {position:fixed;bottom:110px;right:24px;width:min(380px,90vw);border-radius:16px;box-shadow:0 10px 64px #0002;padding:20px}
     #knit-offer p {margin:8px 0 14px;font-size:14px;line-height:1.55}
@@ -48,14 +51,16 @@
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
-    const failed = state.state!=="running" && state.skipped>0;
-    retry.hidden = !failed;
-    status.textContent = failed ? "Не все ответы учтены" : state.state==="running" ? "Обновляется…" :
+    const busy = state.rebuild.active || state.state==="running";
+    const failed = !busy && (state.rebuild.error || state.skipped>0);
+    retry.disabled = busy || !state.rebuild.available;
+    panel.querySelector("#knit-stop").hidden = !state.rebuild.active;
+    status.textContent = busy ? "Отчёт обновляется…" : failed ? "Обновление не завершено" :
       state.version ? "Версия "+state.version : "Ждём обновления";
     const hint = panel.querySelector("p");
     hint.hidden = !!state.version && !failed;
-    hint.textContent = failed ? "Ответов вне отчёта: "+state.skipped+". Нажмите «Повторить», чтобы продолжить с сохранённых правок. При ошибке модели верните модель по умолчанию в настройках." :
-      state.state==="running" ? "Модель готовит первую версию. Можно продолжать чат." :
+    hint.textContent = failed ? state.rebuild.error || "Не все ответы учтены. Нажмите «Обновить отчёт ещё раз»." :
+      busy ? "Модель готовит первую версию. Можно продолжать чат." :
       "Первая версия появится после содержательного ответа.";
     frame.hidden = !state.version;
     if (!panel.hidden) toggle(true);
@@ -71,6 +76,7 @@
         manual=muted=false;
       }
       const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"}});
+      if(r.status===409) { window.alert((await r.json()).detail); return; }
       if(!r.ok) throw Error();
       const next = await r.json();
       if(thread===threadId() && (post || !inFlight)) apply(next);
@@ -84,7 +90,8 @@
     else {muted = false;manual = offer.hidden; muted = !manual; offer.hidden = !manual}
   };
   panel.querySelector("#knit-close").onclick = ()=>toggle(false);
-  retry.onclick=()=>sync("retry");
+  retry.onclick=()=>{if(!inFlight)sync("repeat")};
+  panel.querySelector("#knit-stop").onclick=()=>{if(!inFlight)sync("stop")};
   offer.querySelector("#knit-begin").onclick = ()=>{if(!inFlight)sync("start")};
   offer.querySelector("#knit-later").onclick = ()=>{manual=false;muted=true;offer.hidden=true;sync("dismiss")};
   const spending = document.createElement('button');

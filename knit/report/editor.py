@@ -290,7 +290,7 @@ def restore(store, draft, operation, base):
 
 
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
-               steps=12, seconds=600, threshold=6000, preview=2000, resume=None):
+               steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes=""):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -318,8 +318,12 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
     try:
         previous = versions.get()
         base = previous.number if previous else 0
-        report = previous.report if previous else Report(title, ())
+        original = previous if repeat_base is None else (versions.get(repeat_base) if repeat_base else None)
+        report = original.report if original else Report(title, ())
         messages, visible, sources = inputs(store, report, triggers, threshold, preview)
+        if wishes.strip():
+            messages[1]["content"] = ("# Пожелания пользователя к отчёту\n" + escape_source(wishes)
+                                      + "\n\n" + messages[1]["content"])
         draft = Draft(versions, report, visible)
         resumed_from = None
         if resume:
@@ -337,6 +341,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
                          history_messages=len(triggers), chat_span=origin)
+            if repeat_base is not None:
+                state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
             if resumed_from:
                 state["resumed_from"] = resumed_from
             remaining = seconds - (time.monotonic() - start)
@@ -381,7 +387,15 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                     continue
                 outcome = "rejected"
                 raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
-            if unchanged:
+            if repeat_base is not None:
+                if not snapshot.sections:
+                    raise ValueError("Повтор не создал отчёт")
+                # A section removed in the attempt being repeated needs a fresh ID.
+                valid = {s.id for s in previous.report.sections} if previous else set()
+                snapshot = Report(snapshot.title, tuple(s if s.id in valid else replace(s,id="new")
+                                                        for s in snapshot.sections))
+                summary = "Повтор обновления. " + summary
+            elif unchanged:
                 outcome = "unchanged"
                 return None
             version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
