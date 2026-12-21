@@ -39,14 +39,21 @@ def summarize(paths):
                     SELECT started_ms+elapsed_ms,balance_rub,coalesce({price},0)
                     FROM model_calls WHERE balance_rub IS NOT NULL AND started_ms IS NOT NULL
                 """))
-            for key, count, cost, inp, out in db.execute(
+            for key, count, cost, inp, out, cached, measured in db.execute(
                     f"SELECT {stage},count(*),sum({price}),sum({col('input_tokens')}),"
-                    f"sum({col('output_tokens')}) FROM model_calls WHERE {sent} GROUP BY 1"):
-                group = stages.setdefault(key, dict(calls=0, cost_rub=0, input_tokens=0, output_tokens=0))
+                    f"sum({col('output_tokens')}),sum({col('cached_tokens')}),"
+                    f"sum(CASE WHEN {col('cached_tokens')} IS NOT NULL THEN {col('input_tokens')} END) "
+                    f"FROM model_calls WHERE {sent} GROUP BY 1"):
+                group = stages.setdefault(key, dict(calls=0, cost_rub=0, input_tokens=0,
+                                                     output_tokens=0, cached_tokens=0, measured_tokens=0))
                 group["calls"] += count
                 group["cost_rub"] = round(group["cost_rub"] + (cost or 0), 6)
                 group["input_tokens"] += inp or 0
                 group["output_tokens"] += out or 0
+                group["cached_tokens"] += cached or 0
+                group["measured_tokens"] += measured or 0
+                group["cache_fraction"] = (group["cached_tokens"]/group["measured_tokens"]
+                                           if group["measured_tokens"] else None)
             for error, started, size, maximum in db.execute(f"""
                 SELECT {col('error')}, {col('ttft_ms')} IS NOT NULL OR length({col('response')})>0,
                        length(CAST({col('request')} AS BLOB)),{col('max_tokens')}
@@ -162,7 +169,7 @@ async def show_settings(store, session=None):
 
 
 def report(data):
-    lines = ["# Расходы Knit", "", f"Снимок на {data['updated_at']}. По журналам этой копии — {data['total_rub']:.2f} ₽. "
+    lines = ["# Расходы Knit", "", f"Снимок на {data['updated_at']}. По журналам этой копии — {data['total_rub']:.2f} ₽.",
              "", f"Резерв по вызовам без цены ({data['unpriced']}) — {data['reserve_rub']:.2f} ₽. "
              f"Без начала ответа и без резерва — {data['unstarted']}.", ""]
     if data["balance_rub"] is not None:
@@ -171,9 +178,11 @@ def report(data):
         lines += [f"Изменение остатка сверх списаний в ответах с балансом — {data['balance_difference_rub']:.2f} ₽. "
                   "Справочно за интервал от первого до последнего известного остатка. "
                   "Пополнения и другие клиенты влияют на разницу. Резерв автоматически не корректируется.", ""]
-    lines += ["| Этап | Вызовы | Вход | Выход | ₽ |", "|---|---:|---:|---:|---:|"]
+    lines += ["| Этап | Вызовы | Вход | Выход | Кэш / измеренный вход | ₽ |", "|---|---:|---:|---:|---:|---:|"]
     for key, g in sorted(data["stages"].items()):
-        lines.append(f"| {key} | {g['calls']} | {g['input_tokens']} | {g['output_tokens']} | {g['cost_rub']:.2f} |")
+        cache = (f"{g['cached_tokens']} / {g['measured_tokens']} ({g['cache_fraction']:.1%})"
+                 if g["cache_fraction"] is not None else "нет данных")
+        lines.append(f"| {key} | {g['calls']} | {g['input_tokens']} | {g['output_tokens']} | {cache} | {g['cost_rub']:.2f} |")
     return "\n".join(lines)+"\n"
 
 
