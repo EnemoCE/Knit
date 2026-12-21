@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Replay one SQLite trace offline. Only the in-memory backup receives writes."""
+"""Replay one SQLite trace offline. Only the temporary backup receives writes."""
 import argparse
 from contextlib import closing
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from dataclasses import replace
 import json
 import os
@@ -146,7 +148,7 @@ def replay(trace_id, path="runs/knit.sqlite", book=None):
             raise RuntimeError("Обновление отчёта ещё не завершено. Повторите после сохранения результата.")
         if any(c["caller"] == "editor" for c in calls) or runs:
             _check(runs)
-            with closing(Store(":memory:", book)) as store:
+            with TemporaryDirectory() as root, closing(Store(Path(root) / "copy.sqlite", book)) as store:
                 db.backup(store.db)
                 for run in runs:
                     steps = [c for c in calls if c["caller"] == "editor" and c["parent_id"] == run["operation"]]

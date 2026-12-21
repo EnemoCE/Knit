@@ -39,17 +39,19 @@ def summarize(paths):
                     SELECT started_ms+elapsed_ms,balance_rub,coalesce({price},0)
                     FROM model_calls WHERE balance_rub IS NOT NULL AND started_ms IS NOT NULL
                 """))
-            for key, count, cost, inp, out, cached, measured, editor, dialog, search in db.execute(
+            for key, count, cost, inp, out, cached, measured, editor, dialog, search, facts in db.execute(
                     f"SELECT {stage},count(*),sum({price}),sum({col('input_tokens')}),"
                     f"sum({col('output_tokens')}),sum({col('cached_tokens')}),"
                     f"sum(CASE WHEN {col('cached_tokens')} IS NOT NULL THEN {col('input_tokens')} END),"
                     f"sum(CASE WHEN {col('caller')} IN ('editor','facts') THEN {price} END),"
                     f"sum(CASE WHEN {col('caller')} IN ('chat','title','search') THEN {price} END),"
-                    f"sum(CASE WHEN {col('caller')}='search' THEN {price} END) "
+                    f"sum(CASE WHEN {col('caller')}='search' THEN {price} END),"
+                    f"sum(CASE WHEN {col('caller')}='facts' THEN {price} END) "
                     f"FROM model_calls WHERE {sent} GROUP BY 1"):
-                group = stages.setdefault(key, dict(calls=0, cost_rub=0, editor_rub=0, search_rub=0, conversation_rub=0, input_tokens=0,
+                group = stages.setdefault(key, dict(calls=0, cost_rub=0, editor_rub=0, search_rub=0, facts_rub=0, conversation_rub=0, input_tokens=0,
                                                      output_tokens=0, cached_tokens=0, measured_tokens=0))
                 group["calls"] += count
+                group["facts_rub"] = round(group["facts_rub"] + (facts or 0), 6)
                 group["search_rub"] = round(group["search_rub"] + (search or 0),6)
                 group["editor_rub"] = round(group["editor_rub"] + (editor or 0),6)
                 group["conversation_rub"] = round(group["conversation_rub"] + (dialog or 0),6)
@@ -138,7 +140,8 @@ def chat_costs(store, session):
         WHERE book=? AND user_ref GLOB ? GROUP BY caller
     """, (store.book, f"s{session}.*")))
     return dict(chat=sum(groups.values()), assistant=groups.get("chat", 0),
-                editor=groups.get("editor", 0)+groups.get("facts",0), title=groups.get("title", 0),
+                editor=groups.get("editor", 0), title=groups.get("title", 0),
+                **({"facts":groups["facts"]} if groups.get("facts") else {}),
                 **({"search":groups["search"]} if groups.get("search") else {}))
 
 
@@ -148,11 +151,12 @@ def card(data, chat):
     labels = {"t9-calibration": "Калибровка", "readers": "Проверка ответов", "reader": "Проверка ответов",
               "pilot-m1": "Длинный контекст", "pilot-m2": "Сохранение фактов",
               "pilot-m3": "Исправления", "dev": "Пробные запуски"}
-    reports = conversations = search = 0
+    reports = conversations = search = facts = 0
     for stage, group in data["stages"].items():
         amount = group["cost_rub"]
         if stage in ("dev", "chat", "editor"):
             reports += group["editor_rub"]
+            facts += group.get("facts_rub", 0)
             search += group.get("search_rub",0)
             conversations += group["conversation_rub"]
             amount = round(amount - group["editor_rub"] - group["conversation_rub"],6)
@@ -164,7 +168,7 @@ def card(data, chat):
     except ValueError:
         limit = 0
     return dict(total=data["total_rub"], balance=data["balance_rub"], extra=data["reserve_rub"],
-                conversations=round(conversations,6), search=round(search,6), reports=round(reports,6),
+                conversations=round(conversations,6), search=round(search,6), reports=round(reports,6), facts=round(facts,6),
                 tests=round(sum(categories.values()),6), stages=categories, chat=chat,
                 limit=limit if 0 < limit <= 2*data["total_rub"] else None)
 

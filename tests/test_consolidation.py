@@ -464,10 +464,19 @@ class TestIsolationAndSafety(ConsolidatorTestBase):
                           "2024-01-01", 1.0)
         self.book.confirm("b", vb, 1, "ёлка", "k", "ёлка",
                           "2024-01-01", 1.0)
-        before = self.consolidator.proposals()
-        self.assertEqual(len(before), 1)  # the dedupe cluster survives
-        rows = self.book.groups().get(("ёлка", "k"), [])
+        rows = self.book.groups()[("ёлка", "k")]
         self.assertEqual(len(rows), 2)
+        self.assertEqual(self.book.resolve(rows)["status"], "supported")
+        with self.assertRaises(ValueError):
+            self.book.choose(rows[0]["id"], "Регистр не создаёт конфликт")
+        # A distinct third value creates a real conflict alongside the duplicate.
+        vc = self.mem.put("c", "ёлка сосна")
+        self.book.confirm("c", vc, 1, "ёлка", "k", "сосна", "2024-01-01", 1.0)
+        before = self.consolidator.proposals()
+        self.assertEqual(len(before), 1)
+        rows = self.book.groups()[("ёлка", "k")]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(self.book.resolve(rows)["status"], "conflict")
         # record a decision through the research layer and commit it
         self.book.resolve(rows, choose=rows[0]["id"], reason="тест")
         self.mem.db.commit()

@@ -39,12 +39,16 @@ def card(totals):
     if search > 0:
         dialog = _line("ответы и названия", conversations - search) + _line("поиск", search)
     stages = "".join(_line(label, cost) for label, cost in totals.get("stages", {}).items())
+    reports = _amount(totals.get("reports")) or 0
+    facts = _amount(totals.get("facts")) or 0
+    detail = _line("редактор", reports - facts) + _line("факты", facts) if facts else ""
     breakdown = (_line("разговоры", conversations, dialog)
-                 + _line("отчёты", totals.get("reports"))
+                 + _line("отчёты", reports, detail)
                  + _line("проверки качества", totals.get("tests"), stages))
     chat = totals.get("chat") or {}
     current = (_line("ответы", chat.get("assistant")) + _line("поиск", chat.get("search"))
-               + _line("отчёт", chat.get("editor")) + _line("название", chat.get("title")))
+               + _line("отчёт", chat.get("editor")) + _line("факты", chat.get("facts"))
+               + _line("название", chat.get("title")))
     html = (_line("Потрачено всего", total, breakdown, main=True)
             + _line("Этот чат", chat.get("chat"), current, main=True)
             + _line("На счёте осталось", totals.get("balance"), main=True))

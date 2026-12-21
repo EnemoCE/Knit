@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from .ranking import rank
-from .research import Book, policy
+from .research import Book, EvidenceView, policy
 from .search import terms
 
 __all__ = [
@@ -171,9 +171,24 @@ class MemoryContext:
         query = terms(question)
         _, blocked = policy(self.memory)
         lines = [row for row in self._lines() if row[:3] not in blocked]
+        # Expand verified subject labels for ranking only, never the source quote.
+        view = EvidenceView(self.memory)
+        labels = {}
+        aliases = view.aliases()
+        if aliases or self.memory.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_mentions'"
+        ).fetchone():
+            for (name, _), rows in view.groups().items():
+                variants = view.variants(name)
+                for row in rows:
+                    ref = (row["source"], row["version"], row["line"])
+                    labels.setdefault(ref, set()).update(variants)
+        corpus = [quote + "".join(" " + word for word in sorted(labels.get((src, v, n), ()))
+                                  if word not in quote.casefold())
+                  for src, v, n, quote in lines]
         candidates: List[ContextItem] = []
         for position, index in enumerate(
-                rank(question, [quote for _, _, _, quote in lines])):
+                rank(question, corpus)):
             name, version, line, quote = lines[index]
             subject, key, fact_id = self._fact_meta(name, version, line)
             candidates.append(ContextItem(
@@ -183,7 +198,7 @@ class MemoryContext:
                 quote=quote,
                 matches=len(query & terms(quote)),
                 position=position,
-                subject=subject,
+                subject=aliases.get(subject, subject),
                 key=key,
                 fact_id=fact_id,
             ))

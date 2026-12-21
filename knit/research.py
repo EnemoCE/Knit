@@ -3,6 +3,7 @@ import argparse, json, os, re, time, uuid
 from datetime import date
 from .memory import Memory
 from .facts import Facts
+from .aliases import AliasView, AliasWriter, field, value_key
 from .ranking import rank
 from .traces import append
 
@@ -15,7 +16,7 @@ def contains(line, value):
     )
 
 
-class EvidenceView:
+class EvidenceView(AliasView):
     def __init__(self, mem):
         self.db, self.book = mem.db, mem.book
 
@@ -34,8 +35,15 @@ class EvidenceView:
         """,(self.book,))
 
         groups = {}
+        aliases = self.aliases()
+        display = {}
+        roots = set(aliases.values())
 
         for i,s,k,x,a,v,n,d,c in rows:
+            s = aliases.get(s, s)
+            name = x.casefold()
+            x = aliases.get(name, name if name in roots else x)
+            x = display.setdefault((s, k, value_key(x)), x)
             groups.setdefault((s,k),[]).append(dict(
                 id=i,
                 value=x,
@@ -54,17 +62,20 @@ class EvidenceView:
             (rows[0]["id"],)
         ).fetchone()
 
-        last = self.db.execute("""
-            SELECT max(id)
-            FROM facts JOIN verified ON fid=id
+        # A decision belongs to one evidence set and the relevant alias revisions.
+        names = self.variants(pair[0])
+        last = max(self.db.execute("""
+            SELECT coalesce(max(id),0) FROM facts JOIN verified ON fid=id
             WHERE book=? AND subject=? AND key=?
-        """,(self.book,*pair)).fetchone()[0]
-
-        members = json.dumps([
-            last,[r["id"] for r in rows]
-        ])
-
-        clash = len({r["value"] for r in rows})>1
+        """,(self.book, name, pair[1])).fetchone()[0] for name in names)
+        identity = [last, [r["id"] for r in rows]]
+        relevant = set(names) | {r["value"].casefold() for r in rows}
+        revision = max((e["id"] for e in self.alias_history()
+                        if e["alias"] in relevant or e["canonical"] in relevant), default=0)
+        if revision:
+            identity.append(revision)
+        members = json.dumps(identity)
+        clash = len({value_key(r["value"]) for r in rows}) > 1
 
         if choose is not None:
             if (
@@ -85,6 +96,9 @@ class EvidenceView:
             WHERE book=? AND members=?
             ORDER BY rowid DESC LIMIT 1
         """,(self.book,members)).fetchone()
+
+        if not clash:
+            decision = None
 
         winner = (
             decision[0] if decision
@@ -132,7 +146,7 @@ def policy(mem):
     return decisions, blocked
 
 
-class Book(EvidenceView):
+class Book(EvidenceView, AliasWriter):
     def __init__(self, mem):
         self.mem = mem
         self.db = mem.db
@@ -140,6 +154,13 @@ class Book(EvidenceView):
         self.facts = Facts(mem)
 
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS alias_events(
+          id INTEGER PRIMARY KEY, book TEXT, alias TEXT, canonical TEXT,
+          action TEXT, reason TEXT, recorded TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS fact_mentions(
+          fid INTEGER PRIMARY KEY, mention TEXT, value_mention TEXT
+        );
         CREATE TABLE IF NOT EXISTS verified(
           fid INTEGER PRIMARY KEY,
           day TEXT,
@@ -157,7 +178,7 @@ class Book(EvidenceView):
 
     def confirm(
         self, source, version, line, subject,
-        key, value, day, confidence
+        key, value, day, confidence, *, mention=None, value_mention=None
     ):
         version = int(version)
         line = int(line)
@@ -189,7 +210,8 @@ class Book(EvidenceView):
                 not 1 <= line <= len(lines)
                 or not all(
                     contains(lines[line-1],a)
-                    for a in (s,x)
+                    for a in (s if mention is None else field(mention),
+                              x if value_mention is None else field(value_mention))
                 )
             ):
                 raise ValueError(
@@ -228,10 +250,16 @@ class Book(EvidenceView):
             if metadata != (day,confidence):
                 raise ValueError("metadata differs")
 
+            supplied = (mention, value_mention)
+            self.db.execute("INSERT OR IGNORE INTO fact_mentions VALUES(?,?,?)",
+                            (fid, *supplied))
+            if self.db.execute("SELECT mention,value_mention FROM fact_mentions WHERE fid=?",
+                               (fid,)).fetchone() != supplied:
+                raise ValueError("mentions differ")
             return fid
 
     def inspect(self,s,k):
-        pair = (s.casefold(),k.casefold())
+        pair = (self.canonical(s), k.strip().casefold())
         rows = self.groups().get(pair)
 
         if not rows:
@@ -247,6 +275,12 @@ class Book(EvidenceView):
                 self.book,r["source"],r["version"]
             )).fetchone()[0]
 
+            original = self.db.execute("""
+                SELECT f.subject, f.value, m.mention, m.value_mention
+                FROM facts f LEFT JOIN fact_mentions m ON m.fid=f.id WHERE f.id=?
+            """, (r["id"],)).fetchone()
+            r.update(original_subject=original[0], original_value=original[1],
+                     mention=original[2], value_mention=original[3])
             r["quote"] = body.splitlines()[r["line"]-1]
 
         return dict(

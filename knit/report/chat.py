@@ -15,7 +15,7 @@ from langchain_openai import ChatOpenAI
 from knit.report.sources import Sources, tools as search_tools
 from knit.report.llm import settings
 from knit.report.papers import EuropePMC, TOOLS, execute
-from knit.search import answer as search
+from knit.memory_context import MemoryContext
 
 PROMPTS = Path(__file__).with_name("prompts")
 LIVE_PROMPT = (PROMPTS/"chat.md").read_text(encoding="utf-8")
@@ -52,12 +52,12 @@ def local_question(text):
 def notebook_answer(store, question):
     if not question:
         return "Материалы сохранены." if store.memory.current() else "Прикрепите .md или .txt."
-    result = search(store.memory, question, mode="system")
+    result = MemoryContext(store.memory, top_k=3).build(question)
     lines = [f"**{result['status']}**"]
-    for hit in result["citations"]:
+    for hit in result["items"]:
         lines.append(f"`{hit['source']}@{hit['version']}` · строка {hit['line']}\n\n> {hit['quote']}")
-    if not result["citations"]:
-        lines.append(result["answer"])
+    if not result["items"]:
+        lines.append("Недостаточно данных.")
     return "\n\n".join(lines)
 
 
@@ -99,6 +99,12 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         read["enabled_sources"] = list(papers.names) if specs else []
         names = ", ".join(papers.names) if specs else "нет, поиск отключён"
         messages[0]["content"] = LIVE_PROMPT + "\n\nВключённые источники: " + names
+        from . import fact_options
+        if fact_options.enabled(store):
+            specs.append(dict(type="function", function=dict(name="facts", parameters=dict(
+                type="object", properties={"subject": {"type": "string"}}, required=["subject"],
+                additionalProperties=False))))
+            messages[0]["content"] += "\n" + (PROMPTS / "chat-facts.md").read_text(encoding="utf-8")
         if not specs:
             papers = None
     opened, visible, retried = 0, "", False
@@ -126,7 +132,7 @@ async def answer(store, session, user_ref, client, emit, *, papers=None, show=No
         status = f"Осталось вызовов: {remaining}. Статей открыто: {opened}. "
         if not remaining:
             status += "Инструменты недоступны. Дай итоговый ответ по собранным данным."
-        elif not opened:
+        elif not opened and (not multi or papers.names):
             method = "open" if multi else "open_paper"
             status += f"Открой релевантные статьи через {method} по точным id из результатов."
         messages.append(dict(role="system", content=status))

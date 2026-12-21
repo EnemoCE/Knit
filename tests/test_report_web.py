@@ -75,6 +75,19 @@ class ReportPage(unittest.TestCase):
             versions.save(Report("Отчёт", (Section("Тема", "Обновление", "sec-1"),)),
                           "second", "Уточнение", ["s1.2"])
 
+    def test_facts_require_explicit_consent(self):
+        path = "/report/local/facts"
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        self.assertIn(path, self.client.get("/report/local?panel=1").text)
+        self.assertIn("Включить учёт фактов", self.client.get(path).text)
+        self.assertEqual(self.client.get("/report/another/facts").status_code, 404)
+        self.assertEqual(self.client.post(path, json={"action":"enable"}).status_code, 403)
+        self.assertEqual(self.client.post(path, headers=headers, json={"action":"enable"}).status_code, 200)
+        self.assertIn("Выключить учёт фактов", self.client.get(path).text)
+        self.assertEqual(self.client.post(path, headers=headers, json={"action":"choose"}).status_code, 400)
+        self.assertEqual(self.client.post(path, headers=headers, json={"action":"disable"}).status_code, 200)
+        self.assertIn("Включить учёт фактов", self.client.get(path).text)
+
     def test_auth_scope_and_post(self):
         self.assertEqual(self.client.get("/report/elsewhere").status_code,404)
         self.assertEqual(self.client.get("/report/local/3").status_code,404)

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Факты и связи · Knit</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#4e35bc,#c2b5ff);--line:light-dark(#e2e1ed,#3e394d);--wash:light-dark(#f5f4fe,#282333)}
+body{max-width:760px;margin:auto;padding:16px 20px 48px;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+nav,.top,.edge,form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+nav{gap:20px;margin-bottom:16px}
+a,summary,button{color:var(--accent);cursor:pointer}
+a{text-decoration:none;font-weight:600}
+h1{font-size:26px} h2{margin:18px 0 8px;font-size:19px}
+section{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:12px 0}
+section h2{margin-top:0}
+article{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.conflict{border-color:#d99434}.conflict small,.top.conflict{color:light-dark(#844100,#ffca87)}
+small,span{font-size:13px;opacity:.85}
+strong{font-size:18px}
+.top{justify-content:space-between}
+details{margin-top:8px}
+blockquote{border-left:3px solid var(--accent);margin:8px 0;padding:8px 12px;background:var(--wash);white-space:pre-wrap}
+form{margin:8px 0 0}
+button,input,select{font:inherit;font-size:14px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);max-width:100%;box-sizing:border-box}
+button{background:var(--wash)}
+button:hover{border-color:var(--accent)}
+[data-action="retract"] button{background:transparent;padding:0;border:0;color:inherit;opacity:.7;font-size:13px}
+.edge{justify-content:space-between;flex-wrap:nowrap;text-align:center}
+.edge>*{flex:1;min-width:0}
+.edge div{font-size:13px;color:var(--accent)}
+.edge b{background:var(--wash);border-radius:10px;padding:12px 6px}
+svg{display:block;width:100%;margin:auto}
+#links,#links:target+#facts{display:none}
+#links:target{display:block}
+</style></head>
+<body>
+<!--ledger-->
+<script>
+document.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.target,action=form.dataset.action;
+  if(action==="retract"&&!confirm("Отозвать запись? Она останется в истории."))return;
+  const button=form.querySelector("button");
+  button.disabled=true;
+  try{
+    const response=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json","X-Knit":"1"},
+      body:JSON.stringify({action,...Object.fromEntries(new FormData(form))})});
+    if(!response.ok)throw Error((await response.json()).detail||"Не удалось сохранить решение.");
+    location.reload();
+  }catch(error){alert(error.message);button.disabled=false}
+});
+</script></body></html>

@@ -154,6 +154,28 @@ def install(app):
         with closing(Store()) as store:
             return excerpt(Versions(store),anchor)
 
+    @routes.api_route("/report/{book}/facts", methods=["GET", "POST"])
+    async def evidence(book: str, request: Request):
+        from . import ledger, fact_options, facts_view
+        with closing(Store()) as store:
+            if book != store.book:
+                raise HTTPException(404)
+            if request.method == "GET":
+                return HTMLResponse(facts_view.page(store, enabled=fact_options.enabled(store)),
+                                    headers={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN"})
+            try:
+                payload = await request.json()
+                action = payload.get("action") if isinstance(payload, dict) else None
+                if action in ("enable", "disable"):
+                    fact_options.configure(store, action == "enable")
+                else:
+                    ledger.apply(store, payload)
+                    if fact_options.enabled(store):
+                        queue.update_decisions(store)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            return {"ok": True}
+
     @routes.get("/report/{book}")
     @routes.get("/report/{book}/{number:int}")
     async def show(book: str, number: int | None = None, version: int | None = None,
@@ -191,6 +213,7 @@ def install(app):
         links = (f'<div class="downloads"><a href="?version={num}&format=md">Markdown</a>'
                  '<button type="button" id="copy-md">Скопировать как Markdown</button>'
                  f'<a href="{target}/{num}" target="_blank" rel="noopener">Открыть отдельно ↗</a>'
+                 f'<a href="{target}/facts">Факты</a><a href="{target}/facts#links">Связи</a>'
                  f'<a href="{target}">Последняя версия</a></div>')
         extra = Path(__file__).with_name("report_view.html").read_text(encoding="utf-8")
         html = html.replace("<main>", f'<main>{links}{delta}',1).replace(
