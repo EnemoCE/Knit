@@ -167,9 +167,10 @@ class Draft:
         if not section.body:
             raise ValueError("Пустой раздел")
         Report(self.title, (section,))
-        if key == "new" and findings.is_findings(section.title) and not findings.options(self.versions.store)[0]:
+        if not replay and key == "new" and findings.is_findings(section.title) and not findings.options(self.versions.store)[0]:
             return dict(skipped="Раздел выключен в настройках.")
-        findings.validate(section, self.versions.store)
+        if not replay:
+            findings.validate(section, self.versions.store)
         body, fragments = canonical_body(section.body, self.versions.source)
         section = replace(section, body=body)
         validate_tables(section.body)
@@ -356,7 +357,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
             state = dict(version=base, sections=sorted(visible), sources=sources,
-                         history_messages=len(triggers), chat_span=origin)
+                         history_messages=len(triggers), chat_span=origin,
+                         initial_title=report.title, include_findings=include_findings)
             if wishes:
                 state["wishes"] = wishes
             if repeat_base is not None:

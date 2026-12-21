@@ -92,8 +92,11 @@ def _update(store, run, calls, tools):
             from .markup import escape_source
             prefix = "# Пожелания пользователя к отчёту\n" + escape_source(state["wishes"]) + "\n\n"
             initial = initial.removeprefix(prefix)
-        title = initial.splitlines()[0][2:]
+        title = state.get("initial_title") or initial.splitlines()[0][2:]
         report = Report(title, ())
+    if state.get("include_findings") is False:
+        from .findings import is_findings
+        report = Report(report.title, tuple(s for s in report.sections if not is_findings(s.title)))
     draft = Draft(versions, report, set(state["sections"]))
     if state.get("resumed_from"):
         _check(restore(store, draft, state["resumed_from"], base))
