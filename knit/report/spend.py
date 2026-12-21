@@ -39,14 +39,18 @@ def summarize(paths):
                     SELECT started_ms+elapsed_ms,balance_rub,coalesce({price},0)
                     FROM model_calls WHERE balance_rub IS NOT NULL AND started_ms IS NOT NULL
                 """))
-            for key, count, cost, inp, out, cached, measured in db.execute(
+            for key, count, cost, inp, out, cached, measured, editor, dialog in db.execute(
                     f"SELECT {stage},count(*),sum({price}),sum({col('input_tokens')}),"
                     f"sum({col('output_tokens')}),sum({col('cached_tokens')}),"
-                    f"sum(CASE WHEN {col('cached_tokens')} IS NOT NULL THEN {col('input_tokens')} END) "
+                    f"sum(CASE WHEN {col('cached_tokens')} IS NOT NULL THEN {col('input_tokens')} END),"
+                    f"sum(CASE WHEN {col('caller')}='editor' THEN {price} END),"
+                    f"sum(CASE WHEN {col('caller')} IN ('chat','title') THEN {price} END) "
                     f"FROM model_calls WHERE {sent} GROUP BY 1"):
-                group = stages.setdefault(key, dict(calls=0, cost_rub=0, input_tokens=0,
+                group = stages.setdefault(key, dict(calls=0, cost_rub=0, editor_rub=0, conversation_rub=0, input_tokens=0,
                                                      output_tokens=0, cached_tokens=0, measured_tokens=0))
                 group["calls"] += count
+                group["editor_rub"] = round(group["editor_rub"] + (editor or 0),6)
+                group["conversation_rub"] = round(group["conversation_rub"] + (dialog or 0),6)
                 group["cost_rub"] = round(group["cost_rub"] + (cost or 0), 6)
                 group["input_tokens"] += inp or 0
                 group["output_tokens"] += out or 0
@@ -135,37 +139,30 @@ def chat_costs(store, session):
                 editor=groups.get("editor", 0), title=groups.get("title", 0))
 
 
-async def show_settings(store, session=None):
-    import chainlit as cl
-    from chainlit.input_widget import TextInput
-
+def card(data, chat):
+    """Only monetary values and public category names go to the spending dialog."""
+    categories = {}
+    labels = {"t9-calibration": "Калибровка", "readers": "Проверка ответов", "reader": "Проверка ответов",
+              "pilot-m1": "Длинный контекст", "pilot-m2": "Сохранение фактов",
+              "pilot-m3": "Исправления", "dev": "Пробные запуски"}
+    reports = conversations = 0
+    for stage, group in data["stages"].items():
+        amount = group["cost_rub"]
+        if stage in ("dev", "chat", "editor"):
+            reports += group["editor_rub"]
+            conversations += group["conversation_rub"]
+            amount = round(amount - group["editor_rub"] - group["conversation_rub"],6)
+        if amount > 0:
+            label = labels.get(stage, "Другие проверки")
+            categories[label] = round(categories.get(label,0) + amount,6)
     try:
-        data = refresh()
-    except (sqlite3.Error, OSError):
-        await cl.ChatSettings([TextInput(id="spend_error", label="Расходы", disabled=True,
-                                         initial="Не удалось обновить сводку")]).send()
-        return
-    amounts = chat_costs(store, session)
-    fields = [("chat", "Этот чат", amounts["chat"]),
-              ("assistant", "Ответы ассистента", amounts["assistant"]),
-              ("editor", "Правка отчёта", amounts["editor"])]
-    if amounts["title"]:
-        fields.append(("title", "Название чата", amounts["title"]))
-    fields.extend([("total", "Подтверждённый расход этой копии", data["total_rub"]),
-                   ("reserve", f"Резерв по вызовам без цены ({data['unpriced']})", data["reserve_rub"]),
-                   ("balance", "Остаток по последнему ответу провайдера", data["balance_rub"])])
-    try:
-        limit = float(os.getenv("KNIT_BUDGET_RUB", "10000"))
-        total = data["total_rub"] + data["reserve_rub"]
-        if limit > 0 and total >= .5 * limit:
-            fields.append(("limit", f"Использовано {total/limit:.0%} лимита с резервом", limit))
+        limit = float(os.getenv("KNIT_BUDGET_RUB","10000"))
     except ValueError:
-        pass
-    await cl.ChatSettings([
-        TextInput(id="spend_" + key, label=label, disabled=True,
-                  initial=f"{amount:.2f} ₽" if amount is not None else "Нет данных")
-        for key, label, amount in fields
-    ]).send()
+        limit = 0
+    return dict(total=data["total_rub"], balance=data["balance_rub"], extra=data["reserve_rub"],
+                conversations=round(conversations,6), reports=round(reports,6),
+                tests=round(sum(categories.values()),6), stages=categories, chat=chat,
+                limit=limit if 0 < limit <= 2*data["total_rub"] else None)
 
 
 def report(data):

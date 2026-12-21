@@ -30,9 +30,9 @@ class TunnelChat(ChatOpenAI):
         return result
 
 
-def model_client():
+def model_client(model=None):
     base, key = settings()
-    return TunnelChat(base_url=base, api_key=key, model=os.environ["KNIT_MODEL"],
+    return TunnelChat(base_url=base, api_key=key, model=model or os.environ["KNIT_MODEL"],
                       stream_usage=True, temperature=1, extra_body={"max_tokens": int(os.getenv("KNIT_MAX_TOKENS", "131072"))},
                       timeout=600, max_retries=0)
 

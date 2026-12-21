@@ -115,3 +115,18 @@ class Spending(unittest.TestCase):
             with patch("sys.argv", ["spend", "--md", "results/report/SPEND.md"]), redirect_stdout(io.StringIO()):
                 runpy.run_module("knit.report.spend", run_name="__main__")
             self.assertIn("12.00 ₽", Path("results/report/SPEND.md").read_text())
+
+    def test_expense_card_totals(self):
+        with closing(Store()) as s:
+            user = s.ask(s.new_session(), "Тест")
+            for stage, caller, amount in (("chat", "chat", 2), ("chat", "title", .1),
+                                          ("chat", "editor", .9), ("t9-calibration", "chat", 1),
+                                          ("pilot-m1", "reader", 1.1)):
+                with patch.dict(os.environ, KNIT_STAGE=stage):
+                    s.finish(1,user,"model",[],"ok",dict(cost=amount,balance=10),1,caller=caller)
+            card = spend.card(spend.refresh(),spend.chat_costs(s,1))
+            self.assertEqual((card["total"],card["conversations"],card["reports"],card["tests"]),
+                             (5.1, 2.1, .9, 2.1))
+            self.assertEqual(card["stages"],{"Калибровка":1,"Длинный контекст":1.1})
+            self.assertEqual(card["extra"],0)
+            self.assertEqual(card["limit"],10)
