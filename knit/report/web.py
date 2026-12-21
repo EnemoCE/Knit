@@ -104,7 +104,8 @@ def install(app):
         with closing(Store()) as store:
             chat = spend.chat_costs(store, session_for(store, thread))
         data = await asyncio.to_thread(spend.refresh)
-        return spend.card(data, chat)
+        from .spend_card import card
+        return HTMLResponse(card(spend.card(data,chat)),headers={"Cache-Control":"no-store"})
 
     @routes.get("/knit/status")
     async def current(thread: str = ""):

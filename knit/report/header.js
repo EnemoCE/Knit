@@ -145,20 +145,6 @@
     if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)card.close();
   };
   document.body.append(card);
-  const number = new Intl.NumberFormat("ru-RU",{minimumFractionDigits:2, maximumFractionDigits:2});
-  const money = n=>number.format(n)+" ₽";
-  function expense(parent,label,cost,details) {
-    if(cost==null || (cost<=0 && !["Потрачено всего","На счёте осталось"].includes(label)))return;
-    const group = document.createElement(details?"details":"div");
-    const line = document.createElement(details?"summary":"div");
-    const value = document.createElement("span");
-    value.textContent=money(cost);
-    line.className="cost-line";
-    line.append(label,value);
-    group.append(line);
-    if(details)details(group);
-    parent.append(group);
-  }
   spending.onclick = async()=>{
     const body = card.querySelector("div");
     body.textContent = "Загружаем…";
@@ -167,28 +153,7 @@
       const thread = threadId();
       const r = await fetch("/knit/spending?thread="+encodeURIComponent(thread),{cache:"no-store"});
       if(!r.ok)throw Error();
-      const d = await r.json();
-      body.replaceChildren();
-      expense(body,"Потрачено всего",d.total,d.total>0 && (group=>{
-        expense(group,"разговоры",d.conversations);
-        expense(group,"отчёты",d.reports);
-        expense(group,"проверки качества",d.tests,tests=>{
-          for(const [name,value] of Object.entries(d.stages))expense(tests,name,value);
-        });
-      }));
-      expense(body,"Этот чат",d.chat.chat,group=>{
-        expense(group,"ответы",d.chat.assistant);
-        expense(group,"отчёт",d.chat.editor);
-        expense(group,"название",d.chat.title);
-      });
-      expense(body,"На счёте осталось",d.balance);
-      function note(text) {
-        const p=document.createElement("p");
-        p.textContent=text;
-        body.append(p);
-      }
-      if(d.extra>0)note("возможно, списано ещё до "+money(Math.ceil(d.extra*100)/100));
-      if(d.limit) note("использовано "+Math.floor(d.total/d.limit*100)+" % предела в "+d.limit.toLocaleString("ru-RU")+" ₽");
+      body.innerHTML = await r.text();
     } catch {body.textContent="Не удалось загрузить расходы. Откройте карточку ещё раз."}
   };
   style.textContent += `
@@ -215,7 +180,7 @@
     #knit-costs > div > details {border-bottom:1px solid #8883}
     #knit-costs details[open] {padding-bottom:6px}
     #knit-costs details > :not(summary) {margin-left:14px}
-    #knit-costs details > :not(summary) .cost-line {padding:6px 0;font-weight:400;font-size:14px;opacity:.85}
+    #knit-costs details > :not(summary) .cost-line,#knit-costs details > div.cost-line {padding:6px 0;font-weight:400;font-size:14px;opacity:.85}
     #knit-costs p {font-size:13px;line-height:1.5;margin:6px 0 0;opacity:.73}
     @media(max-width:540px){#knit-spending,#knit-report {font-size:12px;padding:6px 4px}}
   `;
