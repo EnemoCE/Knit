@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | Ядро: источники и версии, факты, гибридный поиск, MCP, API | Владислав | `feature/hybrid-rag`, `feature/memory-intelligence` | `knit/` кроме `knit/report/`; тесты этих модулей | занято |
 | Детерминированная оценка: истории, baseline, трейсы, дашборд, сдачи КТ2–КТ4 | Асадбек | `submission/kt2`…`kt4` в форке, PR №6–8 | `notebook.py`, `agent.py`, `evaluate.py`, `main.py`, `eval/*.jsonl`, `results/` | предложено |
-| Живой отчёт и оценка с моделью в контуре | Никита; агенты Claude (дизайн, тексты, ревью) и Астра (код) | `feature/hybrid-rag-proposal` | `knit/report/`, `bench/`, `eval/dialogs/`, `tests/test_report_*` | занято |
+| Живой отчёт по диалогу, чат-интерфейс и оценка с моделью в контуре | Никита; агенты Claude (дизайн, тексты, ревью) и Астра (код) | `feature/hybrid-rag-proposal`, `report/t*` | `knit/report/`, `bench/`, `eval/dialogs/`, `docs/report/`, `tests/test_report_*`, `requirements-report.txt` | занято |
 
 ## Стыки между зонами
 
@@ -14,9 +14,10 @@
 
 | Что | Где | Кто опирается |
 |---|---|---|
-| `Memory.put(name, body)`, `Memory.history(name)`, `Memory.current()` | `feature/hybrid-rag:knit/memory.py` | слой отчёта хранит версии отчёта через эти методы |
+| `Memory.put(name, body)`, `Memory.history(name)`, `Memory.current()` | `feature/hybrid-rag:knit/memory.py` | слой отчёта сохраняет через них материалы пользователя |
 | Формат истории: шаги `add` / `ask` с полем `expect` | PR №8, `eval/dev.jsonl` | сценарии диалогов используют те же названия событий: `correction`, `retraction`, конфликт |
-| Переменные `KNIT_BASE`, `KNIT_API_KEY`, `KNIT_MODEL` | `knit/engine.py`, `knit/report/llm.py` | все, кто вызывает модель |
+| Переменные `KNIT_BASE`, `KNIT_API_KEY`, `KNIT_MODEL`, `KNIT_ALLOW_REMOTE` | `knit/engine.py`, `knit/report/llm.py` | все, кто вызывает модель |
+| Адреса `s{сессия}.{сообщение}`, `d{N}` и тег `<src ref="…" q="…">` | `feature/hybrid-rag-proposal:docs/report/DESIGN.md` | все, кто читает отчёт или журнал чата |
 
 ## Открытые вопросы для команды
 
