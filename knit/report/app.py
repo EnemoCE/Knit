@@ -113,6 +113,11 @@ async def on_message(message):
     question = local_question(message.content)
     try:
         client = model_client() if question is None else None
+        if client:
+            spend.check()
+    except spend.BudgetReached as exc:
+        await cl.Message(content=str(exc)).send()
+        return
     except RemoteDisabled as exc:
         await cl.Message(content=str(exc)).send()
         return

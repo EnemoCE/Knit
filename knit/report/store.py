@@ -4,6 +4,8 @@ import os
 import json
 import re
 import time
+import sqlite3
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -54,6 +56,8 @@ class Store:
             self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
         journal.migrate(self.db)
+        self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
+                        (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
 
     def close(self):
         self.memory.close()
@@ -209,13 +213,17 @@ class Store:
             if meta is None:
                 meta = journal.metadata(uuid4().hex, messages, temperature=None, max_tokens=None,
                                         started_ms=round(time.time()*1000) - elapsed_ms)
+            outcome = journal.outcome(error)
+            if outcome in ("timeout", "error") and not usage and (
+                    reply or ttft_ms is not None or error in ("cancelled", "KeyboardInterrupt")):
+                outcome = "interrupted"
             journal.insert(self.db, "model_calls", book=self.book, caller=caller, model=model,
                            request=journal.pack(messages), response=reply,
                            input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
                            reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                            cost_rub=usage.get("cost_rub", usage.get("cost")), elapsed_ms=elapsed_ms,
                            error=error, user_ref=user_ref, reply_ref=ref, ttft_ms=ttft_ms,
-                           finish_reason=finish_reason, kind=caller, outcome=journal.outcome(error),
+                           finish_reason=finish_reason, kind=caller, outcome=outcome,
                            state_read=journal.pack(state_read or {}),
                            state_written=journal.pack({"message": ref} if ref else {}),
                            stage=os.getenv("KNIT_STAGE", "dev"),
@@ -223,5 +231,8 @@ class Store:
                            balance_rub=usage.get("balance") if isinstance(usage.get("balance"), (int, float)) else None,
                            tools=journal.pack(tools or []), **meta)
         if self.track_spend:
-            spend.refresh()
+            try:
+                spend.refresh()
+            except (sqlite3.Error, OSError) as exc:
+                logging.getLogger(__name__).warning("Сводка расходов не обновлена (%s)", type(exc).__name__)
         return ref
