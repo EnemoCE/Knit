@@ -15,7 +15,7 @@ from langchain_openai import ChatOpenAI
 from knit.report.sources import Sources, tools as search_tools
 from knit.report.llm import settings
 from knit.report.papers import EuropePMC, TOOLS, execute
-from knit.search import answer as search
+from knit.memory_context import MemoryContext
 
 PROMPTS = Path(__file__).with_name("prompts")
 LIVE_PROMPT = (PROMPTS/"chat.md").read_text(encoding="utf-8")
@@ -52,12 +52,12 @@ def local_question(text):
 def notebook_answer(store, question):
     if not question:
         return "Материалы сохранены." if store.memory.current() else "Прикрепите .md или .txt."
-    result = search(store.memory, question, mode="system")
+    result = MemoryContext(store.memory, top_k=3).build(question)
     lines = [f"**{result['status']}**"]
-    for hit in result["citations"]:
+    for hit in result["items"]:
         lines.append(f"`{hit['source']}@{hit['version']}` · строка {hit['line']}\n\n> {hit['quote']}")
-    if not result["citations"]:
-        lines.append(result["answer"])
+    if not result["items"]:
+        lines.append("Недостаточно данных.")
     return "\n\n".join(lines)
 
 
