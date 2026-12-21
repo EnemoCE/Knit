@@ -97,6 +97,11 @@ class MicroPilot(unittest.IsolatedAsyncioTestCase):
             finally:
                 os.chdir(cwd)
 
+    def test_strip_article_contact_before_tokenization(self):
+        from bench.contexts import article_text
+        text = "Сведения. Contact: example+lab@example.org. Samples: 42."
+        self.assertEqual(article_text(text), "Сведения. Contact: [контакт удалён]. Samples: 42.")
+
     def test_long_context_targets(self):
         from bench.contexts import targets
         self.assertEqual(list(targets(250000)),[("articles-2x",500000),("articles-4x",800000)])

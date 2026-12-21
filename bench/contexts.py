@@ -49,6 +49,11 @@ def transcript(messages):
     return "\n\n".join(f"[{ref}] {text}" for ref, text in messages.items())
 
 
+def article_text(text):
+    # Correspondence addresses in full-text articles are irrelevant to M1.
+    return re.sub(r"[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}", "[контакт удалён]", text)
+
+
 def size(tok, text):
     return len(tok.encode(text, add_special_tokens=False).ids)
 
@@ -70,7 +75,7 @@ async def contexts(folder, tok, cache):
     yield "full-chat", text
     # Retain the same articles, repetitions and order as in the measurement.
     for p in papers:
-        text += f"\n\n[{p['ref']}] {p['text']}"
+        text += f"\n\n[{p['ref']}] {article_text(p['text'])}"
     yield "articles", text
     cache.mkdir(exist_ok=True, parents=True)
     source = EuropePMC()
@@ -92,7 +97,7 @@ async def contexts(folder, tok, cache):
                 if not article["full"]:
                     continue
                 path.write_text(article["body"], encoding="utf-8")
-            chunk = f"\n\n[{hit['id']}] {hit['title']} {hit['url']}\n" + path.read_text(encoding="utf-8")
+            chunk = f"\n\n[{hit['id']}] {hit['title']} {hit['url']}\n" + article_text(path.read_text(encoding="utf-8"))
             extras += chunk
             available += size(tok,chunk)
         # Only the appended distractors may end partway through an article.
