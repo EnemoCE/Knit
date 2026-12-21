@@ -17,7 +17,7 @@ if __package__ != "knit.report":
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report import spend
-from knit.report import report_queue
+from knit.report import report_queue, bibliography
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
@@ -70,14 +70,25 @@ async def offer_regeneration(address, message_id, steps):
     cl.user_session.set("regenerate", action)
 
 
+_backfill = None
+
+
+def refresh_citations():
+    global _backfill
+    if os.getenv("KNIT_ALLOW_REMOTE") == "1" and (_backfill is None or _backfill.cancelled()):
+        _backfill = asyncio.create_task(bibliography.refresh())
+
+
 @cl.on_chat_start
 async def start():
+    refresh_citations()
     with closing(Store()) as store:
         await spend.show_settings(store)
 
 
 @cl.on_chat_resume
 async def resume(thread):
+    refresh_citations()
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
         await spend.show_settings(store, number)

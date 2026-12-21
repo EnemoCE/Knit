@@ -9,7 +9,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import journal, spend
-from .markup import escape_source, parse
+from .markup import ADDRESS, escape_source, parse
+from .bibliography import heading
 from .versions import Report, Section, Versions
 
 PROMPTS = Path(__file__).with_name("prompts")
@@ -39,10 +40,16 @@ def inputs(store, report, triggers, threshold, preview=2000):
             WHERE book=? AND message=? ORDER BY num""", (store.book, ref)):
             refs.add(f"d{num}")
             works.append(name.casefold())
-            body = store.source(f"d{num}")[0]
-            suffix = "…" if preview and len(body)>preview else ""
-            blocks.append(f"[d{num}] {escape_source(name)} (≈ {size(body)} токенов)\n"
-                          + escape_source(body[:preview] if preview else body) + suffix)
+            body, material = store.source(f"d{num}")
+            meta = material.metadata
+            excerpt = body
+            if preview:
+                if meta.get("title"):
+                    excerpt = meta.get("abstract") or "Аннотации нет. Полный текст доступен через open_source."
+                elif len(body) > preview:
+                    excerpt = body[:preview]+"…"
+            blocks.append(f"[d{num}] {escape_source(heading(meta))} (≈ {size(body)} токенов)\n"
+                          + escape_source(excerpt))
     rendered = report.render()
     visible = {s.id for s in report.sections}
     if size(rendered) > threshold:
@@ -77,23 +84,61 @@ def validate_tables(body):
         raise ValueError("Таблица без общей ссылки. Оберните всю таблицу одним тегом src с адресами источников.")
 
 
+def validate_text(text, source):
+    # Only the attributes on a valid opening tag are private to the editor.
+    visible = re.sub(r'<src\b(?:[^">]|"[^"]*")*>', "", text)
+    for address in set(re.findall(rf"\b{ADDRESS}\b", visible)):
+        try:
+            source(address)
+        except ValueError:
+            continue
+        raise ValueError(f"В тексте стоит служебный адрес {address}. "
+                         "Назови работу по авторам и году; адрес оставь только в ref")
+
+
+def auto_summary(before, after):
+    old = {s.id:s for s in before.sections}
+    new = {s.id for s in after.sections}
+    parts = []
+    for label, names in [
+        ("Добавлены разделы", [s.title for s in after.sections if s.id not in old]),
+        ("Изменены разделы", [s.title for s in after.sections if s.id in old and old[s.id] != s]),
+        ("Удалены разделы", [s.title for s in before.sections if s.id not in new]),
+    ]:
+        if names:
+            parts.append(label + " · " + ", ".join(names))
+    if before.title != after.title:
+        parts.append("Обновлён заголовок")
+    return ". ".join(parts) or "Изменён порядок разделов"
+
+
 class Draft:
     def __init__(self, versions, report, visible):
         self.versions, self.title = versions, report.title
         self.sections, self.visible = list(report.sections), visible
         self.pending = set()
         self.serial = 0
+        self.last_new = None
 
     def snapshot(self):
         return Report(self.title, tuple(replace(s, id="new") if s.id.startswith("draft-") else s
                                         for s in self.sections))
 
-    def apply(self, name, args):
+    def apply(self, name, args, *, replay=False):
         if name == "open_source":
             text, exchange = self.versions.open_source(args["ref"])
             return dict(text=escape_source(text), exchange=[(a, r, escape_source(t)) for a, r, t in exchange],
                         status=exchange.status, replaced_by=exchange.replaced_by, replaces=exchange.replaces)
+        if name == "finish":
+            summary = " ".join(args["summary"].split())
+            if not summary:
+                raise ValueError("Нужен непустой итог")
+            if self.pending:
+                raise ValueError("Остались отклонённые правки. Исправь только их и повтори finish.")
+            return dict(summary=summary)
         if name == "set_title":
+            if not replay:
+                validate_text(args["title"],self.versions.source)
             self.title = Report(args["title"].strip(), ()).title
             return dict(title=self.title)
         key = args["id"]
@@ -119,14 +164,18 @@ class Draft:
         Report(self.title, (section,))
         parse(section.body, self.versions.source)
         validate_tables(section.body)
+        if not replay:
+            validate_text(section.title, self.versions.source)
+            validate_text(section.body, self.versions.source)
         if key == "new":
-            after = args.get("after")
+            after = args.get("after") or (self.last_new if self.last_new in ids else None)
             if after and after not in ids:
                 raise ValueError(f"Нет раздела {after}. Доступны {ids}")
             self.serial += 1
             key = f"draft-{self.serial}"
             self.sections.insert(ids.index(after)+1 if after else len(ids), replace(section, id=key))
             self.visible.add(key)
+            self.last_new = key
         else:
             self.sections[pos] = section
         return dict(written=key)
@@ -160,7 +209,7 @@ class Draft:
         return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
 
 
-async def step(store, client, messages, info, state, ref, finish_only=False):
+async def step(store, client, messages, info, state, ref):
     start = time.monotonic()
     elapsed = lambda: round((time.monotonic()-start)*1000)
     usage, calls, text = {}, [], ""
@@ -169,7 +218,7 @@ async def step(store, client, messages, info, state, ref, finish_only=False):
     try:
         if store.track_spend:
             spend.check()
-        async for part in client.astream(messages, tools=[] if finish_only else TOOLS):
+        async for part in client.astream(messages, tools=TOOLS):
             meta = part.response_metadata
             usage.update(meta.get("raw_usage") or {})
             finish = meta.get("finish_reason") or finish
@@ -195,7 +244,7 @@ async def step(store, client, messages, info, state, ref, finish_only=False):
         output = journal.pack(dict(content=text, tool_calls=calls)) if calls else text
         store.finish(int(ref[1:].split(".")[0]), ref, model, messages, output, usage, elapsed(),
                      error, caller="editor", ttft_ms=first, finish_reason=finish, meta=info,
-                     state_read=state, tools=[] if finish_only else TOOLS)
+                     state_read=state, tools=TOOLS)
     if error:
         raise RuntimeError(error)
     return text.strip(), calls, model
@@ -216,7 +265,7 @@ def restore(store, draft, operation, base):
         if operation in seen:
             return False
         seen.add(operation)
-        rows = store.db.execute("""SELECT m.state_read,t.name,t.input FROM model_calls m
+        rows = store.db.execute("""SELECT m.state_read,t.name,t.input,m.span_id FROM model_calls m
             LEFT JOIN tool_calls t ON t.parent_id=m.span_id AND t.book=m.book AND t.outcome='ok'
             WHERE m.book=? AND m.parent_id=? AND m.caller='editor'
             ORDER BY m.rowid,t.rowid""", (store.book,operation)).fetchall()
@@ -229,9 +278,13 @@ def restore(store, draft, operation, base):
         chain.append(rows)
     changed = False
     for rows in reversed(chain):
-        for _, name, args in rows:
+        last = None
+        for _, name, args, span in rows:
+            if last != span:
+                draft.last_new = None
+                last = span
             if name in ("write_section","delete_section","set_title","read_section"):
-                draft.apply(name,json.loads(args))
+                draft.apply(name,json.loads(args),replay=True)
                 changed = changed or name != "read_section"
     return changed
 
@@ -279,9 +332,6 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
         corrected = False
         retries = 0
         for count in range(1, steps+1):
-            finish_only = count == steps and not draft.pending and draft.snapshot() != report
-            if finish_only:
-                messages.append(dict(role="system",content=prompt("final")))
             info = journal.metadata(trace, messages, temperature=client.temperature,
                                     max_tokens=(client.extra_body or {}).get("max_tokens"),
                                     started_ms=round(time.time()*1000), parent_id=operation)
@@ -292,7 +342,7 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
             remaining = seconds - (time.monotonic() - start)
             try:
                 text, calls, model = await asyncio.wait_for(
-                    step(store, client, messages, info, state, triggers[0], finish_only), timeout=remaining)
+                    step(store, client, messages, info, state, triggers[0]), timeout=remaining)
                 retries = 0
             except RuntimeError as exc:
                 if (str(exc) not in {"APITimeoutError","APIConnectionError","ReadTimeout",
@@ -304,36 +354,44 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                 continue
             if time.monotonic()-start >= seconds:
                 raise TimeoutError
-            if not calls:
-                snapshot = draft.snapshot()
-                summary = " ".join(text.split())
-                unchanged = summary.casefold().startswith("без изменений")
-                if corrected and "отказываюсь от отклонённых правок" in summary.casefold():
-                    draft.pending.clear()
-                if draft.pending or unchanged != (snapshot == report):
-                    if not corrected and count < steps:
-                        corrected = True
-                        messages.extend([dict(role="assistant",content=text),
-                                         dict(role="user",content=prompt("retry")+"\n"+journal.pack(list(draft.pending)))])
+            if calls:
+                messages.append(dict(role="assistant", content=text, tool_calls=[
+                    dict(type="function", id=c["id"], function=dict(name=c["name"], arguments=journal.pack(c["args"])))
+                    for c in calls]))
+                draft.last_new = None
+                text = ""
+                for call in calls:
+                    result = draft.call(store, triggers[0], call, info, model)
+                    messages.append(result)
+                    if call is calls[-1] and call["name"] == "finish":
+                        text = json.loads(result["content"]).get("summary","")
+                if not text:
+                    if count < steps or draft.pending or draft.snapshot() == report:
                         continue
-                    outcome = "rejected"
-                    raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
-                if unchanged:
-                    outcome = "unchanged"
-                    return None
-                version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
-                outcome = "ok"
-                changed = sorted(versions.diff(base, version.number)) if base else [
-                    s.id for s in version.report.sections]
-                with db:
-                    db.execute("UPDATE model_calls SET state_written=? WHERE book=? AND span_id=?",
-                               (journal.pack(dict(version=version.number, sections=changed)), book, info["span_id"]))
-                return version
-            messages.append(dict(role="assistant", content=text, tool_calls=[
-                dict(type="function", id=c["id"], function=dict(name=c["name"], arguments=journal.pack(c["args"])))
-                for c in calls]))
-            for call in calls:
-                messages.append(draft.call(store, triggers[0], call, info, model))
+                    text = auto_summary(report,draft.snapshot())
+            snapshot = draft.snapshot()
+            summary = " ".join(text.split())
+            unchanged = summary.casefold().startswith("без изменений")
+            if draft.pending or unchanged != (snapshot == report):
+                if not corrected and count < steps:
+                    corrected = True
+                    if not calls:
+                        messages.append(dict(role="assistant",content=text))
+                    messages.append(dict(role="user",content=prompt("retry")+"\n"+journal.pack(list(draft.pending))))
+                    continue
+                outcome = "rejected"
+                raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
+            if unchanged:
+                outcome = "unchanged"
+                return None
+            version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
+            outcome = "ok"
+            changed = sorted(versions.diff(base, version.number)) if base else [
+                s.id for s in version.report.sections]
+            with db:
+                db.execute("UPDATE model_calls SET state_written=? WHERE book=? AND span_id=?",
+                           (journal.pack(dict(version=version.number, sections=changed)), book, info["span_id"]))
+            return version
         outcome = "budget"
         raise RuntimeError("budget")
     except (asyncio.TimeoutError, TimeoutError):
