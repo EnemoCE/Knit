@@ -42,6 +42,8 @@ class Claim(Input):
     version: Positive
     line: Positive
     subject: Name
+    mention: Name | None = None
+    value_mention: Name | None = None
     key: Name
     value: Name
     day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
