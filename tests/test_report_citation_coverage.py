@@ -41,6 +41,21 @@ class CitationCoverage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.fragments[0].text, self.quote)
         self.assertEqual(len(self.versions.history()), 1)
 
+    async def test_repair_missing_closing_tags_without_silent_completion(self):
+        article = f'<src ref="d1" q="{self.quote}">Три группы.</src>'
+        answer = '<src ref="s1.2" q="Три группы">Ассистент согласен.</src>'
+        good = "Описание\n" + article + " " + answer
+        model = Model(write(good.replace("</src>", "")), write(good), "Готово")
+        version = await editor.edit(self.store, model, self.refs, "repair-tags")
+        feedback = model.requests[1][-1]["content"]
+        for hint in ("Незакрытый тег src", "строке 2", "ни одного </src>", "Образец"):
+            self.assertIn(hint, feedback)
+        self.assertEqual(self.store.db.execute(
+            "SELECT outcome FROM tool_calls WHERE name='write_section' ORDER BY rowid"
+        ).fetchall(), [("rejected",), ("ok",)])
+        self.assertEqual([s.body for s in version.report.sections], [good])
+        self.assertEqual([f.ref for f in version.fragments], ["d1", "s1.2"])
+
     async def test_repeat_reloads_prompt(self):
         model = Model(write("Данные"), "Готово", write("Новые данные"), "Повтор")
         (self.root/"editor-findings.md").write_text("Выводы {count}")
