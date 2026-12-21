@@ -8,7 +8,31 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
-from knit.report.pdf import PDFUnavailable, pdf_bytes
+from knit.report.pdf import PDFUnavailable, _print_html, pdf_bytes
+
+
+DOI = "https://doi.org/10.0000/example.1"
+CITATIONS = f"""<!doctype html><html lang="ru"><head>
+<title>Литература</title><style>#references {{break-before:page}}</style></head>
+<body><p id="cite">Эксперимент <a href="#paper-1">[1]</a> <a href="#message-1">↗</a></p>
+<section id="references"><h2>Литература</h2>
+<p id="paper-1">[1] Ларсен (2021). <a href="{DOI}" target="_blank">Исследование</a>.</p>
+<details class="quotes"><summary>Цитируемые места</summary>
+<blockquote>Короткий фрагмент <a href="#cite">↩</a></blockquote></details>
+<h2>Из разговора</h2><p id="message-1">Ассистент, 21 декабря</p>
+<a href="?version=42">Страница</a><a href='/thread'>Чат</a><a href="file:///tmp/x">Файл</a>
+</section></body></html>"""
+
+
+class SnapshotTest(unittest.TestCase):
+    def test_only_internal_destinations_and_web_links(self):
+        html = _print_html(CITATIONS)
+        self.assertIn('<details open class="quotes">', html)
+        self.assertEqual(html.count("href="), 4)
+        for url in (DOI, "#cite", "#paper-1", "#message-1"):
+            self.assertIn(f'href="{url}"', html)
+        text = '&lt;a href="file:///tmp/x"&gt;'
+        self.assertEqual(_print_html(text), text)
 
 
 @patch("knit.report.pdf.shutil.which", return_value="/usr/bin/chromium")
@@ -98,7 +122,7 @@ class PrintTest(unittest.TestCase):
                 pdf_bytes("<head></head>")
 
 
-@unittest.skipUnless(os.getenv("KNIT_TEST_PDF") == "1", "Optional local check with Chrome and pypdf")
+@unittest.skipUnless(os.getenv("KNIT_TEST_PDF") == "1", "Optional local check with Chrome, pypdf and PyMuPDF")
 class BrowserTest(unittest.TestCase):
     def test_searchable_pdf(self):
         from pypdf import PdfReader
@@ -107,11 +131,24 @@ class BrowserTest(unittest.TestCase):
             <style>@media print {button {display:none} tr {break-inside:avoid}}</style>
             </head><body><h1>Проверка</h1><p>Версия 1 · 21.12.2026</p>
             <table><tr><td>Ларсен</td><td>41 %</td></tr></table>
-            <a href="#src">↗ 1·5</a><p id="src">Источники</p><button>Печать</button>
+            <a href="#src">↗</a><p id="src">Из разговора</p><button>Печать</button>
             <script>document.body.innerText = 'Удалено'</script></body></html>"""
         pdf = PdfReader(io.BytesIO(pdf_bytes(html)))
         text = pdf.pages[0].extract_text()
-        for term in ("Проверка", "Версия 1", "21.12.2026", "Ларсен", "41 %", "Источники"):
+        for term in ("Проверка", "Версия 1", "21.12.2026", "Ларсен", "41 %", "Из разговора"):
             self.assertIn(term, text)
         self.assertNotIn("Печать", text)
         self.assertTrue(pdf.pages[0].get("/Annots"))
+
+    def test_citation_destinations(self):
+        import pymupdf
+
+        data = pdf_bytes(CITATIONS)
+        self.assertNotIn(b"file://", data)
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            self.assertIn("Короткий фрагмент", doc[1].get_text())
+            links = [link for page in doc for link in page.get_links()]
+            self.assertFalse(any(link.get("file") for link in links))
+            self.assertIn(DOI, [link.get("uri") for link in links])
+            self.assertEqual({link["nameddest"]: link["page"] for link in links if "nameddest" in link},
+                             {"paper-1": 1, "message-1": 1, "cite": 0})
