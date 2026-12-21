@@ -2,6 +2,7 @@
 """Local report views and controls. Only the active notebook is accessible."""
 import asyncio
 import difflib
+import re
 import uuid
 from contextlib import closing
 from html import escape
@@ -47,7 +48,10 @@ def changes(versions, number):
     rows = []
     for key, (before,after) in sorted(versions.diff(number-1,number).items()):
         def lines(side):
-            return [side[1].title, *side[1].body.splitlines()] if side else []
+            if not side:
+                return []
+            plain = re.sub(r'</?src\b[^>]*>', '', side[1].body).replace("**", "")
+            return [side[1].title, *plain.splitlines()]
         rows.append(f"<h3>{escape((after or before)[1].title)}</h3>")
         for line in difflib.ndiff(lines(before), lines(after)):
             if line[:2] in ("- ", "+ "):
@@ -64,12 +68,16 @@ def excerpt(versions, anchor):
     ref = exchange[-1][0]
     if anchor.startswith("s"):
         ref = anchor.split(":")[0]
+    url, step = message_link(versions,ref)
+    return dict(text=text, exchange=exchange, status=exchange.status, url=url, step=step)
+
+
+def message_link(versions,ref):
     session = int(ref[1:].split(".")[0])
     thread = versions.db.execute("SELECT id FROM chat_threads WHERE book=? AND session=?",
                                  (versions.book, session)).fetchone()[0]
     step = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread}/{ref}"))
-    return dict(text=text, exchange=exchange, status=exchange.status,
-                url=f"/thread/{quote(thread,safe='')}#knit-{step}", step=step)
+    return f"/thread/{quote(thread,safe='')}#knit-{step}", step
 
 
 def install(app):
@@ -140,7 +148,8 @@ def install(app):
                 md = item.report.render(store.source if format == "md" else None)
                 headers["Content-Disposition"] = f'attachment; filename="Knit-{item.number}-{format}.md"'
                 return Response(md, media_type="text/markdown", headers=headers)
-            html = page_html(item, versions.history(), store.source)
+            html = page_html(item, versions.history(), store.source,
+                             chat_link=None if format == "pdf" else lambda ref: message_link(versions,ref)[0])
             delta = changes(versions, item.number)
         if format == "pdf":
             try:

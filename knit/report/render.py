@@ -8,6 +8,7 @@ import re
 
 from markdown_it import MarkdownIt
 
+from .token_count import token_label
 from .markup import TAG, _opening, parse
 
 _LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
@@ -82,7 +83,7 @@ def _sources(fragments, source, report, chat_link):
             who += " · ответ заменён на " + exchange.replaced_by
         text = item.text
         if len(text) > 450 and text == full and (item.ref, text) not in quoted:
-            who += f" · весь источник — {len(text)} знаков"
+            who += f" · весь источник — {token_label(text, None)}"
             text = text[:400].rstrip() + "…"
         link = chat_link(item.ref) if chat_link and item.ref.startswith("s") else None
         back = (f' · <a href="{escape(link)}" target="_blank" rel="noopener noreferrer">'

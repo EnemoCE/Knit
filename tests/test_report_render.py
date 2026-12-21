@@ -84,7 +84,7 @@ class Render(unittest.TestCase):
         v = self.versions.save(Report("Анализ", (Section("Метод", body),)), "x", "", [])
         self.assertNotIn("К сообщению в чате", page_html(v, [v], self.store.source))
         page = page_html(v, [v], self.store.source, chat_link=lambda ref: f"/chat?m={ref}&show=1")
-        self.assertEqual(page.count(f"весь источник — {len(material)} знаков"), 1)
+        self.assertEqual(page.count("весь источник — ≈"), 1)
         self.assertEqual(page.count("<p>" + "А" * 400 + "…</p>"), 1)
         self.assertNotIn("Не для краткого показа", page)
         self.assertIn(f"<p>{message}</p>", page)
