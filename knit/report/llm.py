@@ -47,7 +47,7 @@ def load_env(path=ROOT / ".env"):
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
-def _settings():
+def settings():
     load_env()
     base = os.environ.get("KNIT_BASE", "").rstrip("/")
     key = os.environ.get("KNIT_API_KEY", "")
@@ -65,7 +65,7 @@ def _settings():
 
 
 def _call(method, path, body=None, timeout=120):
-    base, key = _settings()
+    base, key = settings()
     request = Request(
         base + path,
         data=None if body is None else json.dumps(body).encode("utf-8"),

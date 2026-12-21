@@ -7,7 +7,7 @@ from pathlib import Path
 
 from langchain_openai import ChatOpenAI
 
-from knit.report.llm import _settings
+from knit.report.llm import settings
 from knit.search import answer as search
 
 PROMPT = Path(__file__).with_name("prompts").joinpath("chat.md").read_text(encoding="utf-8")
@@ -15,6 +15,7 @@ PROMPT = Path(__file__).with_name("prompts").joinpath("chat.md").read_text(encod
 
 class TunnelChat(ChatOpenAI):
     # LangChain's standard UsageMetadata drops the provider's cost in rubles.
+    # Check test_stream_and_usage first when upgrading langchain-openai.
     def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
         result = super()._convert_chunk_to_generation_chunk(
             chunk, default_chunk_class, base_generation_info)
@@ -24,7 +25,7 @@ class TunnelChat(ChatOpenAI):
 
 
 def model_client():
-    base, key = _settings()
+    base, key = settings()
     return TunnelChat(base_url=base, api_key=key, model=os.environ["KNIT_MODEL"],
                       stream_usage=True, extra_body={"max_tokens": 8192},
                       timeout=120, max_retries=0)

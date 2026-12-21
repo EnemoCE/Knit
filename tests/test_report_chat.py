@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
 from knit.report.store import Store
+from knit.memory import Memory
 
 
 class JournalTest(unittest.TestCase):
+    def test_memory_connection_contract(self):
+        with closing(Memory(":memory:", "test")) as memory:
+            self.assertIsInstance(getattr(memory, "db", None), sqlite3.Connection,
+                                  "Журнал чата ожидает открытое соединение SQLite в Memory.db")
+            self.assertEqual(memory.db.execute("SELECT 1").fetchone()[0], 1)
+
     def test_reopen_and_isolate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "nested/chat.sqlite"
@@ -72,7 +80,7 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result, ("s2.4", None))
                 self.assertEqual(parts, ["да", "!"])
                 row = s.db.execute("SELECT request,response,input_tokens,output_tokens,"
-                                   "reasoning_tokens,cost,elapsed_ms FROM model_calls "
+                                   "reasoning_tokens,cost_rub,elapsed_ms FROM model_calls "
                                    "WHERE reply_ref='s2.4'").fetchone()
                 self.assertEqual([m["content"] for m in json.loads(row[0])],
                                  [PROMPT, "раз\n\n[d1 — a.txt]\nматериал", "ок", "два"])
@@ -104,7 +112,7 @@ class LocalTest(unittest.TestCase):
     def test_external_opt_in(self):
         from unittest.mock import patch
         from knit.report.chat import model_client
-        from knit.report.llm import _settings, LLMError, RemoteDisabled
+        from knit.report.llm import settings, LLMError, RemoteDisabled
 
         env = dict(KNIT_API_KEY="test", KNIT_BASE="https://example.org/v1", KNIT_MODEL="test")
         with patch("knit.report.llm.load_env"), patch.dict("os.environ", env, clear=True) as config:
@@ -112,15 +120,15 @@ class LocalTest(unittest.TestCase):
                 model_client()
             config["KNIT_ALLOW_REMOTE"] = "0"
             with self.assertRaises(RemoteDisabled):
-                _settings()
+                settings()
             config["KNIT_ALLOW_REMOTE"] = "1"
-            self.assertEqual(_settings(), ("https://example.org/v1", "test"))
+            self.assertEqual(settings(), ("https://example.org/v1", "test"))
             config["KNIT_BASE"] = "http://example.org/v1"
             with self.assertRaises(LLMError):
-                _settings()
+                settings()
             config["KNIT_BASE"] = "http://127.0.0.1:8080/v1"
             config.pop("KNIT_ALLOW_REMOTE")
-            self.assertEqual(_settings()[0], config["KNIT_BASE"])
+            self.assertEqual(settings()[0], config["KNIT_BASE"])
 
     def test_local_search_does_not_leak_into_next_model_request(self):
         from knit.report.chat import local_question, notebook_answer, request

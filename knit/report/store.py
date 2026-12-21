@@ -31,9 +31,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS model_calls(
                 book TEXT, caller TEXT, model TEXT, request TEXT, response TEXT,
                 input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER,
-                cost REAL, elapsed_ms INTEGER, error TEXT, user_ref TEXT, reply_ref TEXT,
+                cost_rub REAL, elapsed_ms INTEGER, error TEXT, user_ref TEXT, reply_ref TEXT,
                 created TEXT DEFAULT CURRENT_TIMESTAMP);
         """)
+        # Preserve early T1 journals that predate the currency suffix.
+        if any(col[1] == "cost" for col in self.db.execute("PRAGMA table_info(model_calls)")):
+            self.db.execute("ALTER TABLE model_calls RENAME COLUMN cost TO cost_rub")
 
     def close(self):
         self.memory.close()
@@ -83,11 +86,18 @@ class Store:
                 """, (self.book, name, version, ref, self.book))
             return ref
 
+    def _body(self, name, version):
+        for number, body in self.memory.history(name):
+            if number == version:
+                return body
+        raise ValueError(f"Нет версии материала {name}@{version}")
+
     def materials(self, ref):
-        return self.db.execute("""
-            SELECT 'd'||num,name,body FROM chat_documents JOIN sources USING(book,name,version)
+        rows = self.db.execute("""
+            SELECT 'd'||num,name,version FROM chat_documents
             WHERE book=? AND message=? ORDER BY num
-        """, (self.book, ref)).fetchall()
+        """, (self.book, ref))
+        return [(address, name, self._body(name, version)) for address, name, version in rows]
 
     def local_reply(self, session, text):
         with self.db:
@@ -98,12 +108,13 @@ class Store:
         """Return (original text, [(address, role, text), ...]) for the editor."""
         if re.fullmatch(r"d[1-9][0-9]*", ref):
             row = self.db.execute("""
-                SELECT body,message FROM chat_documents JOIN sources USING(book,name,version)
+                SELECT name,version,message FROM chat_documents
                 WHERE book=? AND num=?
             """, (self.book, ref[1:])).fetchone()
             if not row:
                 raise ValueError(f"Источник {ref} не существует")
-            body, ref = row
+            name, version, ref = row
+            body = self._body(name, version)
         else:
             body = None
         row = self.db.execute(
@@ -128,7 +139,7 @@ class Store:
                 ref = self._append(session, "assistant", reply)
             self.db.execute("""
                 INSERT INTO model_calls(book,caller,model,request,response,input_tokens,
-                    output_tokens,reasoning_tokens,cost,elapsed_ms,error,user_ref,reply_ref)
+                    output_tokens,reasoning_tokens,cost_rub,elapsed_ms,error,user_ref,reply_ref)
                 VALUES(?,'chat',?,?,?,?,?,?,?,?,?,?,?)
             """, (self.book, model, json.dumps(messages, ensure_ascii=False), reply,
                   usage.get("prompt_tokens"), usage.get("completion_tokens"),
