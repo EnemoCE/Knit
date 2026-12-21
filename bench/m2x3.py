@@ -67,6 +67,15 @@ def batches(messages):
     return [dict(items[i:i+width]) for i in range(0,len(items),width)]
 
 
+def materials(folder):
+    with readonly(folder/"journal.sqlite") as db:
+        rows = db.execute("""SELECT num,paper_id,source,title,url,full,length(trim(abstract)) FROM chat_papers
+                              WHERE book=? ORDER BY num""",(BOOK,))
+        return [dict(ref=f"d{n}",id=key,source=provider or "europepmc",title=title,url=url,
+                     access="full" if full else "abstract" if abstract else "metadata")
+                for n,key,provider,title,url,full,abstract in rows]
+
+
 async def prepare(folder, messages, out, client, tok, limit):
     """One edit at each session boundary. Never import later sessions before this edit."""
     with readonly(folder/"journal.sqlite") as src, closing(Store(out/"journal.sqlite",BOOK)) as store:
@@ -261,6 +270,9 @@ def publish(out, groups, rows, sha, length, totals):
     questions = [q for group in groups for q in group]
     merged, paired = [], Counter()
     saved, reserve = totals
+    sources = materials(DIALOG)
+    save(out/"sources.json",sources)
+    providers = Counter(item["source"] for item in sources)
     lines = ["# М2×3 · Сравнение полного чата и отчёта", "",
              "Шесть чатов по десять обменов. Экзаменатор составляет по 20 вопросов на каждую пару чатов. "
              "Два независимых чтения без текста предшествуют сравнению. Вопрос удаляется, если хотя бы один "
@@ -269,6 +281,8 @@ def publish(out, groups, rows, sha, length, totals):
              "MiMo v2.6 Pro получает один и тот же полный текст отдельно для каждого пакета. "
              "DeepSeek V4 Pro 0813 оценивает ответы в двух порядках без исходного текста. "
              "Учитывается худшая оценка. Частичный ответ не засчитывается.", "",
+             f"Источники разговора — Europe PMC ({providers['europepmc']}) и OpenAlex ({providers['openalex']}). "
+             "[Открытые материалы и полнота текста](sources.json).", "",
              "| Источник | Видимых знаков | Токенов на пакет | Верно | Частично | Согласие судьи |",
              "|---|---:|---:|---:|---:|---:|"]
     for method, name, size in zip(METHODS,("Весь чат","Только отчёт"),(length.chat,length.report)):

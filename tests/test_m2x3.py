@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from bench import calibrate, m2x3 as x
 from bench.judge import combine
+from bench.m2x3_papers import EuropePMC, Papers
 from knit.report import journal
 from knit.report.versions import Report, Section
 
@@ -156,6 +157,22 @@ class M2x3(unittest.IsolatedAsyncioTestCase):
             await x.run("all",Decimal(1500))
             dialogue.assert_not_awaited()
             follow.assert_awaited_once_with(Decimal(1500))
+
+    async def test_openalex_fallback_and_resume_without_repeating_search(self):
+        source = Papers(x.DIALOG)
+        key = "openalex:W100"
+        paper = dict(id=key,source="openalex",title="Анализ публикаций",abstract="Результат")
+        source.alternate.hits[key] = paper
+        with (patch.object(EuropePMC,"search_papers",side_effect=TimeoutError) as primary,
+              patch.object(source.alternate,"search",return_value=[paper]) as alternative):
+            self.assertEqual(await source.search_papers("TITLE_ABS:review",5),[paper])
+            alternative.assert_awaited_once_with("review",5)
+            await source.search_papers("review",5)
+            primary.assert_awaited_once()
+        with patch.dict("os.environ",{"KNIT_ALLOW_REMOTE":"1"}):
+            self.assertEqual(await Papers(x.DIALOG).open_paper(key),paper)
+        with patch.object(EuropePMC,"search_papers",return_value=[{"id":"MED:1"}]):
+            self.assertEqual((await Papers(x.DIALOG).search_papers("review"))[0]["source"],"europepmc")
 
     def test_preflight_cannot_substitute_for_a_source_in_the_dialogue(self):
         with closing(x.Store(x.DIALOG/"journal.sqlite",x.BOOK)) as store, store.db as db:
