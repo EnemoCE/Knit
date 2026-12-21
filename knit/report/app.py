@@ -248,6 +248,6 @@ async def options(values):
                 await cl.Message(content="Модели нет в списке провайдера. Выбор сохранён.").send()
             report_queue.configure(store, batch=int(k), offer=bool(values["offer"]))
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
-            await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ")) else
+            await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ", "Укажите", "Нужен", "Пожелания")) else
                              "Выберите частоту обновления отчёта из списка.").send()
         await model_options.show_settings(store)
