@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Chainlit settings and persistence. Benchmarks keep their configured model."""
+import asyncio
+import json
+import os
+import time
+
+from . import llm, settings
+
+_catalog = []
+_loaded = 0
+_lock = asyncio.Lock()
+FOLLOW = "Как у ассистента"
+
+
+def storage(store):
+    store.db.execute("CREATE TABLE IF NOT EXISTS model_preferences(book TEXT PRIMARY KEY, choices TEXT NOT NULL)")
+    row = store.db.execute("SELECT choices FROM model_preferences WHERE book=?", (store.book,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def choice(store):
+    return settings.read(storage(store), os.getenv("KNIT_MODEL","mimo-v2.6-pro"))
+
+
+def update(store, values):
+    data = storage(store)
+    if values.get("reset_model"):
+        settings.reset(data)
+    else:
+        assistant = (values.get("custom_assistant") or "").strip() or values["model_assistant"]
+        editor = (values.get("custom_editor") or "").strip() or values["model_editor"]
+        for value in (assistant, editor):
+            if any(c.isspace() for c in value) and value != FOLLOW:
+                raise ValueError("В идентификаторе модели не должно быть пробелов.")
+            if len(value) > 256 or value.startswith("sk-") or value == os.getenv("KNIT_API_KEY"):
+                raise ValueError("Введите идентификатор модели, не ключ.")
+        settings.save(data, assistant, None if editor == FOLLOW else editor)
+    with store.db:
+        store.db.execute("INSERT OR REPLACE INTO model_preferences(book,choices) VALUES(?,?)",
+                         (store.book, json.dumps(data)))
+    return [value for value in set(data.values()) if _catalog and settings.unknown(value, _catalog)]
+
+
+async def refresh_catalog():
+    global _catalog, _loaded
+    async with _lock:
+        if _loaded > time.monotonic():
+            return
+        try:
+            _catalog = await asyncio.to_thread(llm.models)
+            _loaded = time.monotonic()+1800
+        except (RuntimeError, ValueError, KeyError, OSError):
+            _loaded = time.monotonic()+60
+
+
+def tab(store):
+    from chainlit.input_widget import Tab, TextInput, Select, Switch
+    saved = choice(store)
+    ids = list(dict.fromkeys([saved.assistant, saved.editor, os.getenv("KNIT_MODEL","mimo-v2.6-pro"), *_catalog]))
+    return Tab(id="models",label="Модель",inputs=[
+        Select(id="model_assistant", label="Модель ассистента", values=ids, initial_value=saved.assistant,
+               description=f"Сейчас отвечает {saved.assistant}"),
+        TextInput(id="custom_assistant", label="Или свой ID ассистента", initial=""),
+        Select(id="model_editor", label="Модель редактора отчёта", values=[FOLLOW,*ids],
+               initial_value=FOLLOW if saved.follow_assistant else saved.editor),
+        TextInput(id="custom_editor",label="Или свой ID редактора",initial=""),
+        Switch(id="reset_model", label="Вернуть по умолчанию", initial=False,
+               description="Применится при сохранении настроек.")
+    ])

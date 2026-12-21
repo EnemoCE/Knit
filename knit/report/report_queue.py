@@ -83,7 +83,8 @@ def schedule(store):
     async def work(book):
         try:
             with closing(Store(book=book)) as background:
-                await drain(background)
+                from .model_options import choice
+                await drain(background, lambda: model_client(choice(background).editor))
         except Exception as exc:
             logging.getLogger(__name__).warning("Отчёт не обновлён (%s)", type(exc).__name__)
 

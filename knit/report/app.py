@@ -17,7 +17,7 @@ if __package__ != "knit.report":
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report import spend
-from knit.report import report_queue
+from knit.report import report_queue, model_options
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
@@ -77,12 +77,15 @@ async def offer_regeneration(address, message_id, steps):
 async def start():
     with closing(Store()) as store:
         await spend.show_settings(store)
+        await model_options.refresh_catalog()
+        await spend.show_settings(store)
 
 
 @cl.on_chat_resume
 async def resume(thread):
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
+        await model_options.refresh_catalog()
         await spend.show_settings(store, number)
         last = store.history(number)[-2:]
         if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
@@ -103,7 +106,7 @@ async def regenerate(action):
                 await cl.Message(content="Обновите чат. Заменить можно только последний ответ.").send()
                 return
             try:
-                client = model_client()
+                client = model_client(model_options.choice(store).assistant)
             except (KeyError, RuntimeError, ValueError):
                 await cl.Message(content="Проверьте доступ к модели в .env.").send()
                 return
@@ -132,7 +135,7 @@ async def respond(store, session, ref, client, previous=None):
     if error:
         reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
                          if error == "length" else
-                         f"Не удалось получить полный ответ (`{error}`). Повторите запрос.")
+                         f"Не удалось получить полный ответ (`{error}`). Повторите запрос или верните модель по умолчанию в настройках.")
         await reply.send()
         return
     if previous:
@@ -177,7 +180,8 @@ async def on_message(message):
         return
     question = local_question(message.content)
     try:
-        client = model_client() if question is None else None
+        with closing(Store()) as options_store:
+            client = model_client(model_options.choice(options_store).assistant) if question is None else None
         if client:
             spend.check()
     except spend.BudgetReached as exc:
@@ -222,8 +226,12 @@ async def options(values):
             k = float(values["batch"])
             if not k.is_integer() or k < 1:
                 raise ValueError
+            unknown = model_options.update(store, values)
+            if unknown:
+                await cl.Message(content="Модели нет в списке провайдера. Выбор сохранён.").send()
             report_queue.configure(store, batch=int(k), offer=bool(values["offer"]))
             report_queue.schedule(store)
-        except (ValueError, KeyError, TypeError, OverflowError):
-            await cl.Message(content="Укажите число обменов от 1, без дробной части.").send()
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ")) else
+                             "Укажите число обменов от 1, без дробной части.").send()
         await spend.show_settings(store, session_for(store, cl.context.session.thread_id))
