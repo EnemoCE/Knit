@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Serialized catch-up and live editing for one notebook across all its chats."""
+import asyncio
+import json
+import logging
+from contextlib import closing
+from uuid import uuid4
+from weakref import WeakValueDictionary
+
+from .chat import local_question, model_client
+from .editor import edit, setup
+from .store import Store
+
+_locks = WeakValueDictionary()
+_tasks = set()
+
+
+def preferences(store):
+    setup(store)
+    store.db.execute("""CREATE TABLE IF NOT EXISTS report_options(
+        book TEXT PRIMARY KEY, enabled INTEGER DEFAULT 0, offer INTEGER DEFAULT 1,
+        batch INTEGER DEFAULT 1, catch_up INTEGER DEFAULT 0, dismissed INTEGER DEFAULT 0)""")
+    with store.db:
+        store.db.execute("INSERT OR IGNORE INTO report_options(book) VALUES(?)", (store.book,))
+    return dict(zip(("enabled", "offer", "batch", "catch_up", "dismissed"), store.db.execute(
+        "SELECT enabled,offer,batch,catch_up,dismissed FROM report_options WHERE book=?",
+        (store.book,)).fetchone()))
+
+
+def configure(store, *, batch=None, offer=None, start=False, dismiss=False):
+    preferences(store)
+    if batch is not None and (type(batch) is not int or batch < 1):
+        raise ValueError("K должно быть положительным целым числом")
+    with store.db:
+        store.db.execute("""UPDATE report_options SET batch=coalesce(?,batch), offer=coalesce(?,offer),
+            enabled=max(enabled,?), dismissed=max(dismissed,?) WHERE book=?""",
+            (batch, offer, start, dismiss, store.book))
+        if start:
+            store.db.execute("""UPDATE report_options SET catch_up=(
+                SELECT coalesce(max(rowid),0) FROM chat_messages WHERE book=? AND role='assistant'
+            ) WHERE book=?""", (store.book, store.book))
+
+
+def pending(store):
+    done = {ref for refs, in store.db.execute("""SELECT triggers FROM editor_runs
+                WHERE book=? AND outcome IN ('ok','unchanged') UNION ALL
+                SELECT triggers FROM report_versions WHERE book=?""", (store.book,store.book))
+            for ref in json.loads(refs)}
+    questions = {}
+    for idx, session, ref, role, text in store.db.execute("""
+        SELECT rowid,session,ref,role,text FROM chat_messages m WHERE book=?
+        AND NOT EXISTS(SELECT 1 FROM chat_replacements r WHERE r.book=m.book AND r.old_ref=m.ref)
+        ORDER BY rowid""", (store.book,)):
+        if role == "user":
+            questions[session] = None if local_question(text) is not None else ref
+        elif (user := questions.pop(session, None)) and ref not in done:
+            yield idx, (user, ref), user in done
+
+
+async def drain(store, client_factory=model_client):
+    from .versions import Versions
+    Versions(store)
+    async with _locks.setdefault(store.book, asyncio.Lock()):
+        while True:
+            options = preferences(store)
+            if not options["enabled"]:
+                return
+            rows = list(pending(store))
+            if not rows:
+                return
+            # Replacements already covered by a snapshot need immediate reconciliation.
+            batch = 1 if rows[0][0] <= options["catch_up"] else options["batch"]
+            if len(rows) < batch and not any(replaced for _, _, replaced in rows):
+                return
+            triggers = [ref for _, pair, _ in rows[:batch] for ref in pair]
+            await edit(store, client_factory(), triggers, uuid4().hex)
+
+
+def schedule(store):
+    if not preferences(store)["enabled"]:
+        return
+
+    async def work(book):
+        try:
+            with closing(Store(book=book)) as background:
+                await drain(background)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Отчёт не обновлён (%s)", type(exc).__name__)
+
+    task = asyncio.create_task(work(store.book))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)

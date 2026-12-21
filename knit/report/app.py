@@ -17,6 +17,7 @@ if __package__ != "knit.report":
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
 from knit.report import spend
+from knit.report import report_queue
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
 from knit.report.papers import EuropePMC
@@ -139,6 +140,7 @@ async def respond(store, session, ref, client, previous=None):
     reply.content += label(address)
     await reply.send()
     await offer_regeneration(address, reply.id, steps)
+    report_queue.schedule(store)
     thread_id = cl.context.session.thread_id
     if not previous:
         # Never block the next message while waiting for the title provider.

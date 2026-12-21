@@ -85,3 +85,28 @@ class EditorTest(unittest.IsolatedAsyncioTestCase):
         read = dict(id="r", name="read_section", args={"id":"sec-1"})
         v2 = await self.run_model(Model(read, write("Иное", "sec-1"), "Правка"), "short", threshold=1)
         self.assertEqual(v2.report.sections[0].body,"Иное")
+
+    async def test_catch_up_then_batch_across_sessions_and_replace(self):
+        from knit.report.report_queue import configure, drain
+        store = self.store
+        store.ask(1, "/тетрадь вопрос")
+        store.local_reply(1, "Локальный")
+        store.ask(1, "Второй")
+        store.local_reply(1, "Ответ")
+        configure(store, batch=2, start=True)
+        client = Model(write("А"), "Один", write("Б"), "Два", write("В"), "Три", write("Г"), "Четыре")
+        await asyncio.gather(drain(store, lambda: client), drain(store, lambda: client))
+        self.assertEqual(len(self.versions.history()), 2)
+        session = store.new_session()
+        store.ask(session, "Третий")
+        store.local_reply(session, "Ответ 3")
+        await drain(store, lambda: client)
+        self.assertEqual(len(self.versions.history()), 2)
+        q = store.ask(session, "Четвёртый")
+        a = store.local_reply(session, "Ответ 4")
+        await drain(store, lambda: client)
+        self.assertEqual(self.versions.get().triggers, ("s2.1","s2.2","s2.3","s2.4"))
+        store.finish(session, q, "test", [], "Другой", {}, 1, replace_ref=a)
+        await drain(store, lambda: client)
+        self.assertIn("s2.4 заменён на s2.5", client.requests[-2][-1]["content"])
+        self.assertEqual(self.versions.get().triggers, ("s2.3","s2.5"))
