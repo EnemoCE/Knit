@@ -43,16 +43,22 @@ def _versions(db, tables, books):
     if "report_versions" not in tables:
         return versions
     for book in books:
-        for row in db.execute("SELECT number, snapshot, created FROM report_versions WHERE book=?", (book,)):
+        for row in db.execute("SELECT number, snapshot FROM report_versions WHERE book=?", (book,)):
             snapshot = json.loads(row["snapshot"])
             report = Report(snapshot["title"], tuple(Section(**s) for s in snapshot["sections"]))
-            versions[book, row["number"]] = (len(report.sections), len(report.render()), row["created"])
+            versions[book, row["number"]] = (len(report.sections), len(report.render()))
     return versions
 
 
-def _materials(db, book, created):
-    return db.execute("""SELECT coalesce(sum(length(s.body)),0) FROM chat_documents d
-        JOIN sources s USING(book,name,version) WHERE d.book=? AND d.created<=?""", (book, created)).fetchone()[0]
+def _materials(db, book, number):
+    # Import preserves dates from the original chat. A later batch can therefore
+    # predate version 1. Bound the materials by the chat prefix actually consumed.
+    return db.execute("""WITH consumed AS (
+        SELECT max(m.rowid) AS last_message FROM report_versions v JOIN json_each(v.triggers) t
+        JOIN chat_messages m ON m.book=v.book AND m.ref=t.value WHERE v.book=? AND v.number<=?)
+        SELECT coalesce(sum(length(s.body)),0) FROM chat_documents d JOIN sources s USING(book,name,version)
+        JOIN chat_messages m ON m.book=d.book AND m.ref=d.message
+        WHERE d.book=? AND m.rowid<=(SELECT last_message FROM consumed)""", (book, number, book)).fetchone()[0]
 
 
 def metrics(db, *, book=None, stage=None, since=None, until=None):
@@ -68,17 +74,23 @@ def metrics(db, *, book=None, stage=None, since=None, until=None):
               and (not since or rows[0]["created"][:10] >= since)
               and (not until or rows[0]["created"][:10] <= until)}
     versions = _versions(db, tables, {k[0] for k in traces})
-    runs = {}
+    runs, running = {}, set()
     if "editor_runs" in tables:
         for r in db.execute("SELECT book,trace_id,operation,version,steps,elapsed_ms,outcome FROM editor_runs ORDER BY rowid"):
-            if (r["book"], r["trace_id"]) in traces and r["outcome"] != "running":
-                runs[r["book"], r["operation"]] = r
+            if (r["book"], r["trace_id"]) in traces:
+                if r["outcome"] == "running":
+                    running.add((r["book"], r["operation"]))
+                else:
+                    runs[r["book"], r["operation"]] = r
 
     chat_time, edit_time, costs, requests, memory = [], [], [], [], []
     missing = refusals = models = outline = 0
-    operations, editor_calls = {}, defaultdict(list)
+    operations, editor_calls, unfinished, editor_costs = {}, defaultdict(list), set(), []
     updated = {(r["book"], r["trace_id"]) for r in runs.values() if r["version"]}
     for key, calls in traces.items():
+        unfinished.update(c["span_id"] for c in calls if c["caller"] == "editor"
+                          and (key[0], c["parent_id"]) in running)
+        calls = [c for c in calls if c["span_id"] not in unfinished]
         answers = [c for c in calls if c["caller"] == "chat"]
         if answers:
             chat_time.append(_timing(answers))
@@ -100,19 +112,21 @@ def metrics(db, *, book=None, stage=None, since=None, until=None):
         calls = editor_calls[key]
         requests.append(len(calls))
         if calls:
+            if all(c["cost_rub"] is not None for c in calls):
+                editor_costs.append(sum(c["cost_rub"] for c in calls))
             state = json.loads(calls[0]["state_read"] or "{}")
-            base = versions.get((key[0], state.get("version")))
+            base = versions.get((key[0], state.get("repeat_base",state.get("version"))))
             outline += bool(base and len(state.get("sections", [])) < base[0])
             edit_time.append((_timing(calls)[0], run["elapsed_ms"]))
         version = versions.get((key[0], run["version"]))
         if version:
-            memory.append((run["version"], version[1], _materials(db, key[0], version[2]), len(calls)))
+            memory.append((run["version"], version[1], _materials(db, key[0], run["version"]), len(calls)))
 
     total = errors = writes = rejected = opened = hits = 0
     later_write = set()
     if "tool_calls" in tables:
         for tool in db.execute("""SELECT book,trace_id,parent_id,name,outcome FROM tool_calls ORDER BY rowid DESC"""):
-            if (tool["book"], tool["trace_id"]) not in traces:
+            if (tool["book"], tool["trace_id"]) not in traces or tool["parent_id"] in unfinished:
                 continue
             total += 1
             errors += tool["outcome"] not in ("ok", "rejected")
@@ -129,6 +143,7 @@ def metrics(db, *, book=None, stage=None, since=None, until=None):
     attempted = {(r["book"], r["trace_id"]) for r in runs.values()}
     completed = {(r["book"], r["trace_id"]) for r in runs.values() if r["outcome"] in ("ok", "unchanged")}
     return dict(traces=len(traces), chat=chat_time, editor=edit_time, costs=costs, missing=missing,
+                running=len(running), editor_costs=editor_costs,
                 steps=[r["steps"] for r in runs.values()], requests=requests, memory=memory,
                 rates={"Сбой обновления": (len(attempted - completed), len(attempted)),
                        "Отказы модели": (refusals, models),
@@ -142,7 +157,8 @@ def _fmt(number):
 
 
 def markdown(data):
-    lines = ["# Knit · Работа чата и редактора", "", f"Трейсов в выборке — {data['traces']}.", "",
+    lines = ["# Knit · Работа чата и редактора", "", f"Трейсов в выборке — {data['traces']}. "
+             f"Незавершённых запусков редактора вне расчёта — {data['running']}.", "",
              "## Время ответа", "", "| Операция | Измерений | P50, мс | P95, мс |",
              "|---|---:|---:|---:|"]
     for key, name in (("chat", "Ассистент"), ("editor", "Редактор")):
@@ -152,7 +168,8 @@ def markdown(data):
                          f"| {_fmt(_percentile(values,95))} |")
     lines += ["", "## Цена и объём работы", "", "| Показатель | N | Среднее | P95 | Сумма |",
               "|---|---:|---:|---:|---:|"]
-    for key, name in (("costs", "Ответ с сохранённой правкой, ₽"), ("steps", "Шаги за запуск редактора"),
+    for key, name in (("costs", "Ответ с сохранённой правкой, ₽"), ("editor_costs", "Запуск редактора, ₽"),
+                      ("steps", "Шаги за запуск редактора"),
                       ("requests", "Запросы к модели за запуск редактора")):
         values = data[key]
         lines.append(f"| {name} | {len(values)} | {_fmt(mean(values) if values else None)} "
@@ -171,7 +188,7 @@ def markdown(data):
               "Сбой обновления учитывается один раз на трейс, если все завершённые попытки редактора неудачны.",
               "После открытия источника учитывается последующая правка раздела в том же успешном запуске.",
               "Оглавление определяется по неполному набору видимых разделов на первом шаге.",
-              "Материалы учитываются по времени добавления с точностью до секунды и текущей привязке текста."]
+              "Учтены материалы до последней обработанной реплики по текущей привязке текста."]
     return "\n".join(lines) + "\n"
 
 

@@ -2,6 +2,7 @@
 """Replay one SQLite trace offline. Only the in-memory backup receives writes."""
 import argparse
 from contextlib import closing
+from dataclasses import replace
 import json
 import os
 import re
@@ -81,11 +82,17 @@ def _update(store, run, calls, tools):
         return
     state = json.loads(calls[0]["state_read"])
     base = state["version"]
-    if base:
-        report = versions.get(base).report
+    source_number = state.get("repeat_base", base)
+    if source_number:
+        report = versions.get(source_number).report
     else:
         messages = json.loads(calls[0]["request"])
-        title = next(m["content"].splitlines()[0][2:] for m in messages if m["role"] == "user")
+        initial = next(m["content"] for m in messages if m["role"] == "user")
+        if state.get("wishes"):
+            from .markup import escape_source
+            prefix = "# Пожелания пользователя к отчёту\n" + escape_source(state["wishes"]) + "\n\n"
+            initial = initial.removeprefix(prefix)
+        title = initial.splitlines()[0][2:]
         report = Report(title, ())
     draft = Draft(versions, report, set(state["sections"]))
     if state.get("resumed_from"):
@@ -110,7 +117,12 @@ def _update(store, run, calls, tools):
     with store.db:
         for table in ("report_versions", "report_fragments"):
             store.db.execute(f"DELETE FROM {table} WHERE book=? AND number>?", (store.book, base))
-    actual = versions.save(draft.snapshot(), operation, run["summary"], json.loads(run["triggers"]),
+    snapshot = draft.snapshot()
+    if "repeat_base" in state:
+        valid = {s.id for s in versions.get(base).report.sections} if base else set()
+        snapshot = Report(snapshot.title, tuple(s if s.id in valid else replace(s, id="new")
+                                                for s in snapshot.sections))
+    actual = versions.save(snapshot, operation, run["summary"], json.loads(run["triggers"]),
                            expected.cost_rub, expected.elapsed_ms, base=base)
     _check(actual.number == number and actual.report == expected.report and actual.fragments == expected.fragments
            and actual.triggers == expected.triggers and actual.change == expected.change)
@@ -130,8 +142,10 @@ def replay(trace_id, path="runs/knit.sqlite", book=None):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='editor_runs'").fetchone():
             runs = list(db.execute("""SELECT * FROM editor_runs WHERE trace_id=? AND book=?
                                       ORDER BY rowid DESC""", (trace_id, book)))
+        if any(r["outcome"] == "running" for r in runs):
+            raise RuntimeError("Обновление отчёта ещё не завершено. Повторите после сохранения результата.")
         if any(c["caller"] == "editor" for c in calls) or runs:
-            _check(runs and all(r["outcome"] != "running" for r in runs))
+            _check(runs)
             with closing(Store(":memory:", book)) as store:
                 db.backup(store.db)
                 for run in runs:
@@ -153,6 +167,8 @@ def main(args=None):
     opts = p.parse_args(args)
     try:
         result = replay(opts.trace_id, opts.db, opts.book)
+    except RuntimeError as exc:
+        p.error(str(exc))
     except (ValueError, KeyError, TypeError, sqlite3.Error, StopIteration):
         p.error("Проверьте журнал, тетрадь и идентификатор. Не удалось подтвердить совпадение.")
     print(json.dumps(result, ensure_ascii=False))

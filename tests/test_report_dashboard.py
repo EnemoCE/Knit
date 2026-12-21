@@ -117,3 +117,64 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
             self.store.db.execute("UPDATE tool_calls SET output='[1]'")
         with self.assertRaises(ValueError):
             replay("search", self.path)
+
+    async def test_future_imports_and_partial_update_stay_out_of_metrics(self):
+        await edit(self.store, Model(write("Готово"), "Да"), self.pair("first"), "ok")
+        await edit(self.store, Model(write("Ещё"), "Да"), self.pair("second"), "pending")
+        with self.store.db:
+            self.store.db.execute("UPDATE chat_documents SET created='2000-01-01'")
+            self.store.db.execute("UPDATE editor_runs SET outcome='running' WHERE operation='pending'")
+        observed = self.metrics()
+        self.assertEqual(observed["memory"][0][2], len("private notes"))
+        self.assertEqual(observed["requests"], [2])
+        self.assertEqual(observed["editor_costs"], [.5])
+        self.assertEqual(observed["running"], 1)
+        self.assertEqual(observed["rates"]["Отклонённые правки"], (0, 1))
+        with self.assertRaisesRegex(RuntimeError, "не завершено"):
+            replay("second", self.path)
+
+    async def test_repeat_and_wishes_use_original_report(self):
+        refs = self.pair("repeat")
+        await edit(self.store, Model(write("Версия 1"), "Один"), refs, "first")
+        await edit(self.store, Model(write("Версия 2"), "Два"), refs, "second")
+        with self.store.db as db:
+            rows = db.execute("SELECT rowid,request,state_read FROM model_calls WHERE parent_id='second'").fetchall()
+            for rowid, request, state in rows:
+                messages = json.loads(request)
+                messages[1]["content"] = "# Пожелания пользователя к отчёту\nprivate\n\n# Исследовательский отчёт\n"
+                db.execute("UPDATE model_calls SET request=?,state_read=? WHERE rowid=?",
+                           (json.dumps(messages),json.dumps(dict(json.loads(state),repeat_base=0,wishes="private")),rowid))
+            doc = json.loads(db.execute("SELECT snapshot FROM report_versions WHERE number=2").fetchone()[0])
+            doc["sections"] = doc["sections"][1:]
+            db.execute("UPDATE report_versions SET snapshot=? WHERE number=2", (json.dumps(doc),))
+        result = replay("repeat", self.path)
+        self.assertEqual(result["versions"], [1,2])
+        self.assertNotIn("private", json.dumps(result))
+
+    async def test_langfuse_is_offline_by_default_and_exports_metadata_only(self):
+        from unittest.mock import Mock
+        from knit.report import langfuse_export as lf
+
+        trace = "f" * 32
+        await edit(self.store, Model(write("private"), "private"), self.pair(trace), "change")
+        output = self.root / "trace.json"
+        config = {"LANGFUSE_HOST":"http://127.0.0.1:3000", "LANGFUSE_PUBLIC_KEY":"pk-fake",
+                  "LANGFUSE_SECRET_KEY":"private"}
+        with patch.dict("os.environ", config, clear=True), patch("socket.socket.connect", side_effect=AssertionError):
+            with patch.object(lf, "send_local") as send:
+                lf.main([trace, "--db", str(self.path), "--output", str(output)])
+                send.assert_not_called()
+            self.assertNotIn("private",output.read_text())
+            payload = json.loads(output.read_text())
+            self.assertEqual(payload["trace_id"], trace)
+            self.assertEqual(len(payload["spans"]), 4)
+            sdk, lc = Mock(), Mock()
+            with patch.dict("sys.modules", {"langfuse":sdk, "langfuse.langchain":lc}):
+                lf.send_local(payload)
+                self.assertEqual(lc.CallbackHandler.call_args.kwargs["trace_context"], {"trace_id":trace})
+                lc.CallbackHandler.return_value.on_tool_end.assert_called_once()
+                sdk.Langfuse.return_value.flush.assert_called_once()
+        for host in ("", "https://example.com", "http://localhost@evil.org"):
+            with patch.dict("os.environ", dict(config,LANGFUSE_HOST=host), clear=True):
+                with self.assertRaises(ValueError):
+                    lf.send_local(payload)
