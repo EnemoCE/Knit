@@ -224,8 +224,10 @@ class Accounts:
                 with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
                     if db.execute("PRAGMA table_info(chat_threads)").fetchone():
                         chats = db.execute("SELECT count(*) FROM chat_threads").fetchone()[0]
-                    if db.execute("PRAGMA table_info(model_calls)").fetchone():
-                        cost = db.execute("SELECT coalesce(sum(cost_rub),0) FROM model_calls").fetchone()[0]
+                    columns = {r[1] for r in db.execute("PRAGMA table_info(model_calls)")}
+                    if "cost_rub" in columns or "cost" in columns:
+                        column = "cost_rub" if "cost_rub" in columns else "cost"
+                        cost = db.execute(f"SELECT coalesce(sum({column}),0) FROM model_calls").fetchone()[0]
             yield dict(row, chats=chats, cost=cost)
 
     def preview(self, token, link):
