@@ -235,7 +235,6 @@ async def options(values):
             if unknown:
                 await cl.Message(content="Модели нет в списке провайдера. Выбор сохранён.").send()
             report_queue.configure(store, batch=int(k), offer=bool(values["offer"]))
-            report_queue.schedule(store)
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             await cl.Message(content=str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("В иден", "Введ")) else
                              "Выберите частоту обновления отчёта из списка.").send()

@@ -48,13 +48,13 @@
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
-    const failed = !["idle","running","ok","unchanged"].includes(state.state);
+    const failed = state.state!=="running" && state.skipped>0;
     retry.hidden = !failed;
-    status.textContent = failed ? "Сбой редактора" : state.state==="running" ? "Обновляется…" :
+    status.textContent = failed ? "Не все ответы учтены" : state.state==="running" ? "Обновляется…" :
       state.version ? "Версия "+state.version : "Ждём обновления";
     const hint = panel.querySelector("p");
-    hint.hidden = !!state.version;
-    hint.textContent = failed ? "Не удалось обновить отчёт. Проверьте модель и повторите." :
+    hint.hidden = !!state.version && !failed;
+    hint.textContent = failed ? "Ответов вне отчёта: "+state.skipped+". Нажмите «Повторить», чтобы продолжить с сохранённых правок. При ошибке модели верните модель по умолчанию в настройках." :
       state.state==="running" ? "Модель готовит первую версию. Можно продолжать чат." :
       "Первая версия появится после содержательного ответа.";
     frame.hidden = !state.version;

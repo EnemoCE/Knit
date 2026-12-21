@@ -28,6 +28,8 @@ def status(store, thread=None):
     row = store.db.execute("SELECT outcome FROM editor_runs WHERE book=? ORDER BY rowid DESC LIMIT 1",
                            (store.book,)).fetchone()
     state = row[0] if row else "idle"
+    failures = queue.failures(store, list(queue.pending(store))) if opts["enabled"] else {}
+    skipped = sum(len(refs)//2 for refs in failures)
     available = not opts["enabled"] and opts["offer"]
     if thread is not None:
         row = store.db.execute("""SELECT session FROM chat_threads WHERE book=? AND id=?
@@ -36,7 +38,7 @@ def status(store, thread=None):
         available = available and bool(row)
     else:
         row = None
-    return dict(book=quote(store.book, safe=""), version=latest, state=state,
+    return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
                 enabled=bool(opts["enabled"]), batch=opts["batch"],
                 suggest=bool(available and any(not row or pair[0].startswith(f"s{row[0]}.")
                     for _,pair,_ in queue.pending(store))))
@@ -117,7 +119,7 @@ def install(app):
                     store.db.execute("""INSERT OR IGNORE INTO report_dismissals
                         SELECT book,id FROM chat_threads WHERE book=? AND id=?""",(store.book, thread))
             elif action == "retry":
-                queue.schedule(store)
+                queue.schedule(store,retry=True)
             else:
                 raise HTTPException(404)
             return status(store,thread)
