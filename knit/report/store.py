@@ -92,14 +92,13 @@ class Store:
                 except sqlite3.OperationalError:
                     if field not in {r[1] for r in self.db.execute("PRAGMA table_info(chat_papers)")}:
                         raise
+        from . import reports
+        reports.setup(self)
         if self.db.execute("""SELECT 1 FROM chat_sessions s LEFT JOIN chat_threads t USING(book,session)
                               WHERE s.book=? AND t.id IS NULL LIMIT 1""", (self.book,)).fetchone():
             self.migrate_threads()
         self.db.execute("""CREATE INDEX IF NOT EXISTS spend_totals ON model_calls
                         (cost_rub,stage,caller,error,input_tokens,output_tokens,balance_rub,started_ms,elapsed_ms)""")
-
-        from . import reports
-        reports.setup(self)
 
     def close(self):
         self.memory.close()
@@ -113,8 +112,8 @@ class Store:
         # Also expose chats created before Chainlit thread IDs were recorded.
         with self.db:
             self.db.execute("""
-                INSERT OR IGNORE INTO chat_threads(book,session,id)
-                SELECT book,session,lower(hex(randomblob(16))) FROM chat_sessions s
+                INSERT OR IGNORE INTO chat_threads(book,session,id,report)
+                SELECT book,session,lower(hex(randomblob(16))),book FROM chat_sessions s
                 WHERE book=? AND NOT EXISTS (SELECT 1 FROM chat_threads t
                     WHERE t.book=s.book AND t.session=s.session)
             """, (self.book,))

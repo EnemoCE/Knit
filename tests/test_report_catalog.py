@@ -76,6 +76,83 @@ class Catalog(unittest.IsolatedAsyncioTestCase):
         self.pair(second,"вне отчёта")
         self.assertFalse(list(queue.pending(Versions(store,a).store)))
 
+    async def test_schedule_keeps_database_and_report_while_selection_changes(self):
+        store = self.store
+        first, a = self.seed("first")
+        _, b = self.seed("second")
+        reports.select(store,a)
+        queue.configure(store,start=True)
+        self.pair(first,"позже")
+        client = Model(write("Сводка"),"Обновление")
+        other = self.path.parent/"other.sqlite"
+        with closing(Store(other,"a")) as decoy:
+            decoy.new_session("first")
+            decoy.ask(1,"Другая тетрадь")
+            decoy.local_reply(1,"Другой ответ")
+            Versions(decoy)
+            with patch.dict(os.environ, KNIT_DB=str(other), KNIT_AUTH="0"), \
+                    patch.object(queue,"model_client",return_value=client):
+                queue.schedule(store)
+                reports.select(store,b)
+                await asyncio.gather(*queue._tasks)
+            self.assertIsNone(Versions(decoy).get())
+        self.assertEqual(Versions(store,a).get().triggers,("s1.3","s1.4"))
+        self.assertEqual(Versions(store,b).get().number,1)
+        self.assertEqual(len(client.requests),2)
+
+    async def test_confirmed_reattach_includes_previously_skipped_answers_once(self):
+        s = self.store
+        self.seed("first")
+        n, b = self.seed("second")
+        queue.configure(s,start=True)
+        self.pair(n,"ошибка")
+        client = Model("","",write("Догнали"),"Обновлено")
+        with self.assertRaises(RuntimeError):
+            await queue.drain(s,lambda:client)
+        await queue.drain(s,lambda:client)
+        self.assertEqual(len(client.requests),2)
+        reports.bind(s,"second","off")
+        self.pair(n,"следующий")
+        self.assertEqual(reports.bind(s,"second",b),2)
+        self.assertEqual(reports.bind(s,"second",b,2),0)
+        await queue.drain(s,lambda:client)
+        self.assertEqual(Versions(s,b).get().triggers,("s2.3","s2.4","s2.5","s2.6"))
+        self.assertFalse(list(queue.pending(s)))
+
+    async def test_twice_failed_catchup_waits_for_explicit_retry(self):
+        s = self.store
+        _, a = self.seed("first")
+        n, _ = self.seed("second")
+        self.pair(n,"ошибка")
+        self.assertEqual(reports.bind(s,"second",a,2),0)
+        client = Model("","",write("Догнали"),"Обновлено")
+        with self.assertRaises(RuntimeError):
+            await queue.drain(s,lambda:client)
+        await queue.drain(s,lambda:client)
+        await queue.drain(s,lambda:client)
+        self.assertEqual(len(client.requests),2)
+        await queue.drain(s,lambda:client,retry=True)
+        self.assertEqual(Versions(s,a).get().triggers,("s2.1","s2.2","s2.3","s2.4"))
+        self.assertFalse(list(queue.pending(s)))
+
+    def test_legacy_sessions_without_thread_ids_recover_for_each_book(self):
+        s = self.store
+        self.seed("Первая")
+        with closing(Store(self.path,"other")) as other:
+            other.new_session("second")
+            refs = [other.ask(1,"Вопрос"),other.local_reply(1,"Ответ")]
+            Versions(other).save(Report("Вторая",()),"v1","Сохранено",refs)
+        with s.db:
+            s.db.execute("DROP TABLE reports")
+            s.db.execute("DROP TABLE chat_threads")
+        for book,title in [("a","Первая"),("other","Вторая")]:
+            with closing(Store(self.path,book)) as fresh:
+                [(thread,_,_,_)] = fresh.threads()
+                self.assertEqual(reports.for_thread(fresh,thread),book)
+                self.assertEqual(Versions(fresh,book).get(1).report.title,title)
+                self.assertEqual(web.status(fresh,thread)["version"],1)
+                self.assertFalse(list(queue.pending(fresh)))
+
     def test_owner_locks_rename_archive(self):
         s = self.store
         n, rid = self.seed("Каталог")
