@@ -16,8 +16,10 @@ if __package__ != "knit.report":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from knit.report.chat import answer, local_question, model_client, notebook_answer
-from knit.report.llm import RemoteDisabled
+from knit.report import spend
+from knit.report.llm import RemoteDisabled, load_env
 from knit.report.store import Store
+from knit.report.papers import EuropePMC
 from knit.report.sidebar import History, USER, label, session_for, setup_sidebar
 from knit.report.titles import generate_title
 
@@ -25,6 +27,8 @@ if config.run.host not in ("127.0.0.1", "localhost", "::1"):
     raise RuntimeError("Вход без пароля разрешён только на localhost")
 os.environ.setdefault("CHAINLIT_AUTH_SECRET", secrets.token_urlsafe(48))
 setup_sidebar()
+load_env()
+os.environ.setdefault("KNIT_STAGE", "chat")
 config.features.edit_message = False
 config.ui.name = "Knit"
 if config.features.spontaneous_file_upload:
@@ -65,10 +69,17 @@ async def offer_regeneration(address, message_id):
     cl.user_session.set("regenerate", action)
 
 
+@cl.on_chat_start
+async def start():
+    with closing(Store()) as store:
+        await spend.show_settings(store)
+
+
 @cl.on_chat_resume
 async def resume(thread):
     number = thread["metadata"]["number"]
     with closing(Store()) as store:
+        await spend.show_settings(store, number)
         last = store.history(number)[-2:]
         if len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None:
             await offer_regeneration(last[-1][0], thread["steps"][-1]["id"])
@@ -94,10 +105,19 @@ async def regenerate(action):
 
 async def respond(store, session, ref, client, previous=None):
     reply = cl.Message(content="")
-    address, error = await answer(store, session, ref, client, reply.stream_token,
-                                  replace_ref=previous.payload["ref"] if previous else None)
+    try:
+        address, error = await answer(store, session, ref, client, reply.stream_token,
+                                      papers=EuropePMC(), show=show_tool,
+                                      replace_ref=previous.payload["ref"] if previous else None)
+    except spend.BudgetReached as exc:
+        await cl.Message(content=str(exc)).send()
+        return
+    finally:
+        await spend.show_settings(store, session)
     if error:
-        reply.content = f"Не удалось получить полный ответ (`{error}`). Повторите запрос."
+        reply.content = ("Ответ оборвался по лимиту токенов. Уточните вопрос или проверьте KNIT_MAX_TOKENS."
+                         if error == "length" else
+                         f"Не удалось получить полный ответ (`{error}`). Повторите запрос.")
         await reply.send()
         return
     if previous:
@@ -119,10 +139,30 @@ title_tasks = set()
 
 async def update_title(session, thread_id):
     with closing(Store()) as store:
-        if await generate_title(store, session, thread_id):
+        try:
+            changed = await generate_title(store, session, thread_id)
+        except spend.BudgetReached:
+            return
+        if changed:
+            await spend.show_settings(store, session)
             # The native sidebar refetches its first page on first_interaction.
             await cl.context.emitter.emit("first_interaction",
                                           {"thread_id": thread_id, "interaction": "title-ready"})
+
+
+async def show_tool(name, args, result):
+    if name == "search_papers":
+        title = "Поиск: " + args.get("query", "")
+        text = ("\n".join(f"- [{p['title']}]({p['url']}) · {p['year']}" for p in result)
+                if isinstance(result, list) else "")
+    elif not result.get("ref"):
+        title = "Не удалось открыть статью " + args.get("id", "")
+        text = ""
+    else:
+        title = "Открыта статья: " + result.get("title", args.get("id", ""))
+        text = f"{result.get('ref', '')} · " + ("Полный текст" if result.get("full") else "Аннотация")
+    async with cl.Step(name=title, type="tool") as step:
+        step.output = (result.get("message") if isinstance(result, dict) else None) or text or "Нет результатов"
 
 
 @cl.on_message
