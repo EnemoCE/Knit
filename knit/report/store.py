@@ -78,7 +78,7 @@ class Store:
         journal.migrate(self.db)
         # Keep citation data separate from immutable article text and quote offsets.
         fields = {r[1] for r in self.db.execute("PRAGMA table_info(chat_papers)")}
-        for field in ("authors","year","journal","doi","abstract"):
+        for field in ("authors","year","journal","doi","abstract","source","accessed"):
             if field not in fields:
                 try:
                     self.db.execute(f"ALTER TABLE chat_papers ADD COLUMN {field} TEXT")
@@ -203,10 +203,10 @@ class Store:
             """, (self.book, ref[1:])).fetchone()
             if not row:
                 raise ValueError(f"Источник {ref} не существует")
-            paper = self.db.execute("""SELECT title,authors,year,journal,doi,url,abstract
+            paper = self.db.execute("""SELECT title,authors,year,journal,doi,url,abstract,source,accessed
                 FROM chat_papers WHERE book=? AND num=?""",(self.book,ref[1:])).fetchone()
             if paper:
-                metadata = dict(zip(("title","authors","year","journal","doi","url","abstract"),
+                metadata = dict(zip(("title","authors","year","journal","doi","url","abstract","source","accessed"),
                                     (v or "" for v in paper)))
             name, version, ref = row
             metadata["name"] = name
@@ -251,13 +251,14 @@ class Store:
 
     def paper(self, key):
         row = self.db.execute("""
-            SELECT num,title,url,full FROM chat_papers WHERE book=? AND (paper_id=? OR 'd'||num=?)
+            SELECT num,title,url,full,source FROM chat_papers WHERE book=? AND (paper_id=? OR 'd'||num=?)
         """, (self.book, key, key)).fetchone()
         if row:
-            num, title, url, full = row
+            num, title, url, full, origin = row
             ref = f"d{num}"
             body = self.source(ref)[0]
-            return dict(ref=ref, title=title, url=url, full=bool(full), text=body, text_chars=len(body))
+            return dict(ref=ref, title=title, url=url, full=bool(full), text=body, text_chars=len(body),
+                        **({"source":origin} if origin else {}))
 
     def retry_paper(self, key):
         row = self.db.execute("""
@@ -267,10 +268,11 @@ class Store:
         return json.loads(row[0]) if row else None
 
     def update_citation(self, paper):
-        fields = tuple(str(paper.get(k) or "") for k in ("authors","year","journal","doi","abstract"))
+        fields = tuple(str(paper.get(k) or "") for k in ("authors","year","journal","doi","abstract","source","accessed"))
         self.db.execute("""UPDATE chat_papers SET authors=coalesce(nullif(?,''),authors,''),
             year=coalesce(nullif(?,''),year,''), journal=coalesce(nullif(?,''),journal,''),
-            doi=coalesce(nullif(?,''),doi,''), abstract=coalesce(nullif(?,''),abstract,'')
+            doi=coalesce(nullif(?,''),doi,''), abstract=coalesce(nullif(?,''),abstract,''),
+            source=coalesce(nullif(?,''),source), accessed=coalesce(nullif(?,''),accessed)
             WHERE book=? AND paper_id=?""", (*fields,self.book,paper["id"]))
 
     def save_paper(self, user_ref, paper):

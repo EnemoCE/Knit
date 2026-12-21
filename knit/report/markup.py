@@ -116,6 +116,8 @@ class Citations:
         prefix = " ".join(x for x in (authors, f"({year})" if year else "") if x)
         title = field("title") or field("name") or "Материал"
         journal = field("journal").rstrip(".")
+        if field("accessed"):
+            journal += f" (дата обращения {field('accessed')})"
         doi = str(meta.get("doi") or "").strip()
         doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.I)
         url = "https://doi.org/" + doi if re.fullmatch(r"10\.\d+/\S+", doi) else meta.get("url")

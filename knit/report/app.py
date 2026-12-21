@@ -21,7 +21,7 @@ from knit.report import report_queue, model_options, bibliography
 from knit.report.llm import RemoteDisabled, load_env
 from knit.report.markup import reader_text
 from knit.report.store import Store
-from knit.report.papers import EuropePMC
+from knit.report.sources import Sources
 from knit.report.sidebar import History, USER, WORK_LABEL, label, session_for, setup_sidebar, tool_content
 from knit.report.titles import generate_title
 
@@ -145,7 +145,9 @@ async def respond(store, session, ref, client, previous=None):
     reply = cl.Message(content="")
     try:
         address, error = await answer(store, session, ref, client, reply.stream_token,
-                                      papers=EuropePMC(), show=show_tool,
+                                      papers=Sources(enabled=model_options.storage(store).get("sources",
+                                              ("arxiv","openalex","europepmc")),model=client.model_name),
+                                      show=show_tool,
                                       replace_ref=previous.payload["ref"] if previous else None)
     except spend.BudgetReached as exc:
         await cl.Message(content=str(exc)).send()
