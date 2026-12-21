@@ -54,10 +54,16 @@ function header() {
   }
   const location = {pathname: "/thread/one", hash: ""};
   const document = {head: element(), body: element(), querySelector() {},
+    addEventListener(name, fn) { this[name] = fn; },
     createElement() { const n = element(); nodes.push(n); return n; }};
   const window = {addEventListener() {}, alert: message => alerts.push(message),
     knitFindings: () => () => {}, knitNav: {update: state => nav.push(state.report_id)}};
   vm.runInNewContext(code, {window, location, document, AbortController,
+    AbortSignal: {timeout(ms) {
+      const controller = new AbortController();
+      schedule(() => controller.abort(), ms);
+      return controller.signal;
+    }},
     MutationObserver: class {observe() {}}, performance: {now: () => now},
     setInterval: (fn, delay) => schedule(fn, delay, true),
     setTimeout: schedule, clearTimeout: task => timers.delete(task),
@@ -72,7 +78,8 @@ function header() {
   const node = id => nodes.find(n => n.id === id);
   const panel = node("knit-panel"), timing = node("knit-timing");
   node("knit-report").onclick();
-  return {calls, nav, alerts, location, advance, timing, frame: panel.querySelector("iframe"),
+  const wishes = nodes.find(n => n.className === "knit-wishes").querySelector("textarea");
+  return {calls, nav, alerts, location, advance, timing, wishes, document, frame: panel.querySelector("iframe"),
     status: panel.querySelector("header span"), stage: timing.querySelector("span"),
     elapsed: timing.querySelector("time"), hint: panel.querySelector("p"),
     retry: panel.querySelector("#knit-retry"), stop: panel.querySelector("#knit-stop")};
@@ -193,4 +200,60 @@ test("repeat finishing after a chat change cannot paint its result into the new 
   assert.deepEqual(h.nav, ["alpha","beta"]);
   assert.equal(h.frame.src, "/report/beta?panel=1");
   assert.deepEqual(h.alerts, []);
+});
+
+test("repeat timeout restores polling without charging a second attempt", async () => {
+  const h = header();
+  await h.calls[0].respond(status());
+  h.retry.onclick();
+  await settle();
+  const post = h.calls.at(-1);
+  assert.equal(post.url, "/knit/repeat?thread=one&report_id=alpha");
+  await h.advance(11999);
+  assert.equal(h.calls.length, 2);
+  assert.equal(post.opts.signal.aborted, false);
+  await h.advance(1);
+  assert.ok(post.opts.signal.aborted);
+  assert.match(h.status.textContent, /Нет связи/);
+  assert.match(h.hint.textContent, /Повторно запрос не отправляем/);
+  assert.equal(h.retry.disabled, true);
+  await h.advance(3000);
+  assert.equal(h.calls.at(-1).opts.method, "GET");
+  await h.calls.at(-1).respond(running("alpha", 12000));
+  assert.equal(h.elapsed.textContent, "00:12");
+  assert.equal(h.stop.hidden, false);
+  assert.equal(h.calls.filter(c => c.opts.method === "POST").length, 1);
+  assert.deepEqual(h.alerts, []);
+});
+
+test("a hung wishes save cannot post repeat for an abandoned thread", async () => {
+  const h = header();
+  await h.calls[0].respond(status());
+  h.wishes.value = "Коротко";
+  h.wishes.oninput();
+  h.retry.onclick();
+  await settle();
+  const save = h.calls.at(-1);
+  assert.equal(save.url, "/knit/wishes?thread=one&report_id=alpha");
+  h.location.pathname = "/thread/two";
+  await h.advance(8000);
+  assert.ok(save.opts.signal.aborted);
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.alerts, []);
+});
+
+test("visibility change requests status once when the tab becomes visible", async () => {
+  const h = header();
+  await h.calls[0].respond(status());
+  h.document.hidden = true;
+  h.document.visibilitychange();
+  await h.advance(6000);
+  assert.equal(h.calls.length, 1);
+  h.document.hidden = false;
+  h.document.visibilitychange();
+  h.document.visibilitychange();
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls.at(-1).opts.method, "GET");
+  await h.calls.at(-1).respond(running("alpha", 7000));
+  assert.equal(h.elapsed.textContent, "00:07");
 });
