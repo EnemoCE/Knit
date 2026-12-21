@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Print a self-contained Knit page using a separate, temporary Chrome profile."""
+"""Print a self-contained Knit page using a separate, temporary Chrome profile.
+
+KNIT_BROWSER overrides discovery with one absolute executable path.
+KNIT_PDF_TIMEOUT sets the print timeout in seconds (default 60).
+"""
+import math
 import os
 import re
 import shutil
@@ -13,6 +18,14 @@ class PDFUnavailable(RuntimeError):
 
 
 def _browser():
+    if "KNIT_BROWSER" in os.environ:
+        path = Path(os.environ["KNIT_BROWSER"])
+        if (path.is_absolute() and not path.as_posix().startswith("//")
+                and (os.name != "nt" or path.suffix.lower() == ".exe")
+                and os.path.isfile(path) and os.access(path, os.X_OK)):
+            return str(path)
+        raise PDFUnavailable("Проверьте KNIT_BROWSER. Нужен абсолютный путь к исполняемому файлу "
+                             "Chrome или Chromium. Можно выбрать «Печать» → PDF.")
     for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                  "/Applications/Chromium.app/Contents/MacOS/Chromium", "chrome.exe"):
@@ -21,9 +34,20 @@ def _browser():
     raise PDFUnavailable("Chrome или Chromium не найден. Откройте отчёт и выберите «Печать» → PDF.")
 
 
+def _timeout():
+    try:
+        seconds = float(os.getenv("KNIT_PDF_TIMEOUT", "60"))
+        if math.isfinite(seconds) and seconds > 0:
+            return seconds
+    except ValueError:
+        pass
+    raise PDFUnavailable("Укажите положительное число секунд в KNIT_PDF_TIMEOUT "
+                         "или выберите «Печать» → PDF.")
+
+
 def pdf_bytes(html: str) -> bytes:
     """Print trusted page_html output, never raw user HTML or URLs. Run off the event loop."""
-    browser = _browser()
+    browser, timeout = _browser(), _timeout()
     # Keep only inline formatting. The interactive page's scripts never need to run.
     policy = """<meta charset="utf-8"><meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">"""
@@ -41,11 +65,11 @@ def pdf_bytes(html: str) -> bytes:
                 "--disable-background-networking", "--disable-component-update", "--disable-sync",
                 "--host-resolver-rules=MAP * ~NOTFOUND", "--no-pdf-header-footer",
                 f"--user-data-dir={root / 'profile'}", f"--print-to-pdf={output}", page.as_uri()
-            ], check=True, timeout=60, env=env, stdin=subprocess.DEVNULL,
+            ], check=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             data = output.read_bytes()
             if data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF"):
                 return data
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, OverflowError, subprocess.SubprocessError) as exc:
         raise PDFUnavailable("Не удалось собрать PDF. Откройте отчёт и выберите «Печать» → PDF.") from exc
     raise PDFUnavailable("PDF повреждён. Откройте отчёт и выберите «Печать» → PDF.")
