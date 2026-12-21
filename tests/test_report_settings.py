@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import json
 import unittest
 
-from knit.report.settings import ModelChoice, read, reset, save, unknown
+from knit.report.settings import (ModelChoice, read, reset, save, source_id, sources_read,
+                                  sources_reset, sources_save, unknown, widget_save,
+                                  widget_values, wishes_read)
 
 
 class ModelSettings(unittest.TestCase):
@@ -50,3 +53,60 @@ class ModelSettings(unittest.TestCase):
         with self.assertRaises(ValueError):
             save(storage, "  ")
         self.assertEqual(storage, {"assistant": "other", "editor": "custom"})
+
+
+class SearchSettings(unittest.TestCase):
+    def test_defaults_disable_everything_and_reset(self):
+        data = {"assistant": "mimo", "wishes": "Сделай обзор"}
+        before = data.copy()
+        expected = dict.fromkeys(["web", "arxiv", "openalex", "europepmc"], True)
+        self.assertEqual(sources_read(data), expected)
+        self.assertEqual(data, before)
+        sources_save(data, {})
+        self.assertFalse(any(sources_read(data).values()))
+        sources_reset(data)
+        self.assertEqual(data, before)
+        self.assertEqual(sources_read(data), expected)
+
+    def test_custom_sources_roundtrip_and_remove(self):
+        data = {}
+        values = widget_values(data)
+        values.update(source_web=False, domains=["Nature.COM.", "nature.com", "пример.рф"],
+                      wishes="  Главное сначала.\nБез жаргона. ")
+        widget_save(data, values)
+        data = json.loads(json.dumps(data))
+        form = widget_values(data)
+        self.assertEqual(form["domains"], ["nature.com", "xn--e1afmkfd.xn--p1ai"])
+        self.assertTrue(form[source_id("nature.com")])
+        self.assertFalse(form["source_web"])
+        self.assertEqual(form["wishes"], "Главное сначала.\nБез жаргона.")
+        form[source_id("nature.com")] = False
+        form["domains"] = ["nature.com"]
+        widget_save(data, form)
+        self.assertFalse(sources_read(data)["nature.com"])
+        self.assertNotIn("xn--e1afmkfd.xn--p1ai", sources_read(data))
+        widget_save(data, {"wishes": " "})
+        self.assertEqual(wishes_read(data), "")
+        self.assertFalse(sources_read(data)["nature.com"])
+
+    def test_invalid_site_or_switch_leaves_form_unchanged(self):
+        data = {"wishes": "Пример", "assistant": "test"}
+        for bad in ["localhost", "a.internal", "a.local", "a.localhost", "127.0.0.1",
+                    "::1", "https://x.org", "x.org/path", "x.org:80", "-x.org", "x..org", "", None]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                widget_save(data, {"domains": ["x.org", bad], "wishes": "Новое"})
+        with self.assertRaises(ValueError):
+            widget_save(data, {"source_web": "false"})
+        self.assertEqual(data, {"wishes": "Пример", "assistant": "test"})
+
+    def test_model_reset_and_partial_widget_updates_are_independent(self):
+        data = {}
+        widget_save(data, {"wishes": "Подробно", "source_web": False})
+        self.assertFalse(sources_read(data)["web"])
+        self.assertTrue(sources_read(data)["arxiv"])
+        old = data.copy()
+        save(data, "x", "y")
+        reset(data)
+        self.assertEqual(data, old)
+        widget_save(data, {"reset_sources": True})
+        self.assertEqual(data, {"wishes": "Подробно"})
