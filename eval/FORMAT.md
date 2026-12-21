@@ -55,6 +55,8 @@ python -X utf8 evaluate.py --replay runs/deterministic-eval/traces.jsonl --trace
 
 ## Общая таблица для Никиты
 
-В `runs/deterministic-eval` лежат `summary.json`, `traces.jsonl`, `report.md`, `dashboard.html` и `metrics.csv`. В CSV одна строка на комбинацию метода, части набора и номера повтора. Стабильные поля для объединения — `protocol`, `dataset_sha256`, `split`, `method`, `adapter_version` и `repeat`. Поля качества — `questions`, `passed`, `unsupported`, `citations_ok`, `citations_total`. Поля задержки и стоимости имеют свои знаменатели.
+В `runs/deterministic-eval` лежат `summary.json`, `traces.jsonl`, `report.md`, `dashboard.html`, `metrics.csv` и `questions.csv`. В `metrics.csv` одна строка на метод, часть набора и номер повтора. Поля качества — `questions`, `passed`, `unsupported`, `citations_ok`, `citations_total`. Поля задержки и стоимости имеют свои знаменатели.
 
-Модельные диалоги могут использовать те же внешние поля истории и имена `add` / `ask`. Результаты по разным хешам корпуса сохраняются отдельными строками. Для прямого сравнения методов нужны совпадающие хеш, часть и правила оценки.
+В `questions.csv` одна строка на вопрос и метод в одном повторе. Ключ сопоставления — `protocol`, `dataset_sha256`, `split`, `case`, `step`, `repeat`. Колонки `method` и `adapter_version` указывают реализацию. `expected` и `actual` — JSON в ячейках CSV, `passed` равен 0 или 1, `ms` — длительность, `cost_usd` — затраты на API, `trace_id` соответствует `id` записи JSONL. Если показатель не измерялся, ячейка пустая. В `knit_eval.report` есть `QUESTION_FIELDS` и `write_questions(file, meta, traces)` для выгрузки записей с той же схемой.
+
+Модельные диалоги могут использовать те же внешние поля истории и имена `add` / `ask`. Для вопроса с вариантами в `expect` и `result` можно хранить букву в поле `choice`. Эталон задаётся карточкой и остаётся у проверяющего. Ответ контрольной тетради можно использовать для сверки состояния, а обнаруженные расхождения записывать отдельно. Результаты по разным хешам корпуса сохраняются отдельными строками. Для прямого сравнения методов нужны совпадающие хеш, часть и правила оценки.

@@ -97,6 +97,14 @@ class DeterministicEvalTest(unittest.TestCase):
         self.assertEqual(data['coverage']['api_cost_usd'],'')
         self.assertEqual(data['baseline']['passed'],'17')
         self.assertEqual(data['baseline']['dataset_sha256'],data['coverage']['dataset_sha256'])
+        with (self.root/'report/questions.csv').open(encoding='utf-8',newline='') as f:
+            questions=list(csv.DictReader(f))
+        self.assertEqual(len(questions),38)
+        self.assertTrue(all(q['expected'] and q['actual'] and q['trace_id'] for q in questions))
+        self.assertTrue(all(q['dataset_sha256']==data[q['method']]['dataset_sha256'] for q in questions))
+        sample=next(q for q in questions if q['method']=='coverage')
+        self.assertEqual(json.loads(sample['actual'])['status'],'unsupported')
+        self.assertEqual((sample['passed'],sample['cost_usd']),('0',''))
 
     def test_core_memory_contract(self):
         path=self.root/'core.sqlite3'

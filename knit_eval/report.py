@@ -12,6 +12,10 @@ FIELDS = (
     'ttft_p50_ms','ttft_p95_ms','ttft_n','api_cost_usd','api_cost_n',
     'citations_ok','citations_total','replay_ok','events',
 )
+QUESTION_FIELDS = (
+    'protocol','dataset_sha256','split','case','step','method','adapter_version','repeat',
+    'expected','actual','passed','ms','cost_usd','trace_id',
+)
 
 
 def number(x, digits=3):
@@ -36,6 +40,26 @@ def csv_rows(meta, traces):
                     d['ttft_p50_ms'],d['ttft_p95_ms'],d['ttft_n'],d['cost_usd'],d['cost_n'],
                     *d['cited'],d['replay_n'],d['events'],
                 )))
+
+
+def question_row(meta, trace):
+    split = trace['split']
+    expected = trace['expect']
+    got = observed(trace['result'])
+    actual = {k:got[k] for k in dict.fromkeys(('status',*expected)) if k in got}
+    return dict(zip(QUESTION_FIELDS,(
+        meta['protocol'],meta['split_sha256'][split],split,trace['case'],trace['step'],
+        trace['mode'],trace.get('adapter_version'),trace['repeat'],
+        json.dumps(expected,ensure_ascii=False),json.dumps(actual,ensure_ascii=False),
+        int(trace['passed']),trace.get('ms'),trace.get('cost_usd'),trace['id'],
+    )))
+
+
+def write_questions(file, meta, traces):
+    with file.open('w',encoding='utf-8',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=QUESTION_FIELDS)
+        writer.writeheader()
+        writer.writerows(question_row(meta,t) for t in traces if t['action']=='ask')
 
 
 def markdown(meta, summary, failures):
@@ -121,7 +145,8 @@ dt{font-size:.87rem;color:#436054}dd{font-weight:620;margin:0}a{color:#145944}
         f"<div class='grid'>{''.join(cards)}</div>") + """
 <p>Прочерк означает, что адаптер не вернул измерение. Подставленные таймауты включены в счётчик ошибок.</p>
 <p><a href="report.md">Отчёт</a> · <a href="summary.json">Метрики JSON</a> ·
-<a href="metrics.csv">Сводная таблица CSV</a> · <a href="traces.jsonl">Трейсы JSONL</a></p>
+<a href="metrics.csv">Сводная таблица</a> · <a href="questions.csv">По вопросам</a> ·
+<a href="traces.jsonl">Трейсы JSONL</a></p>
 </main></body></html>"""
 
 
@@ -137,6 +162,7 @@ def write(out, meta, traces):
         writer=csv.DictWriter(f,fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(csv_rows(meta,traces))
+    write_questions(out/'questions.csv',meta,(t for rows in traces.values() for t in rows))
     (out/'summary.json').write_text(json.dumps(dict(metadata=meta,methods=summary),
                                               ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     (out/'report.md').write_text(markdown(meta,summary,failures),encoding='utf-8')

@@ -172,8 +172,13 @@ def record(known, args, out):
     return True
 
 
-def story(mode, case, path:Path, repeat, factory):
-    backend = factory(path)
+def story(mode, case, path:Path, repeat, factory=None):
+    if factory is None:
+        if mode not in ('baseline','knit','kt4-reference'):
+            raise ValueError(f'Нужен адаптер для метода {mode}')
+        backend = Reference(path,'baseline' if mode=='baseline' else 'knit')
+    else:
+        backend = factory(path)
     known, traces = {}, []
     try:
         for i,step in enumerate(case['steps'],1):
