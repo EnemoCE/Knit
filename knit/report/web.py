@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings
+from . import report_queue as queue, spend, rebuild, wishes, report_size, accounts, findings, timing
 from .markup import reader_text
 from .pdf import PDFUnavailable, pdf_bytes
 from .render import page_html
@@ -47,6 +47,7 @@ def status(store, thread=None):
     else:
         row = None
     return dict(book=quote(store.book, safe=""), version=latest, state=state, skipped=skipped,
+                timing=timing.status(store, latest, state, repeat),
                 size=report_size.saved(store.db, store.book, latest).label() if latest else "",
                 findings=findings.pending(store, latest),
                 enabled=bool(opts["enabled"]), batch=opts["batch"], rebuild=repeat, wishes=wishes.read(store),

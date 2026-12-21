@@ -6,6 +6,7 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 
+from .timing import duration
 from .markup import Citations, http_url, local_time, parse, reader_text
 
 _LOGO = Path(__file__).with_name("brand").joinpath("knit.svg").read_text(encoding="utf-8")
@@ -167,6 +168,11 @@ def _local(created):
     return local_time(created).strftime("%d.%m.%Y %H:%M")
 
 
+def _elapsed(version):
+    value = duration(version.elapsed_ms)
+    return f" · Подготовка за {value}" if value else ""
+
+
 def _versions(history, current, source):
     links = []
     for v in reversed(history):
@@ -176,7 +182,7 @@ def _versions(history, current, source):
         causes = f"Реплик: {len(v.triggers)}" if v.triggers else ""
         links.append(f'<a href="?version={v.number}"{selected}><b>Версия {v.number}</b>'
                      f'<small>{_local(v.created)}</small>{escape(change)}'
-                     f'<small>{causes + " · " if causes else ""}{cost} ₽</small></a>')
+                     f'<small>{causes + " · " if causes else ""}{cost} ₽{_elapsed(v)}</small></a>')
     return '<nav aria-label="Версии"><h2>Версии</h2>' + "".join(links) + "</nav>"
 
 
@@ -194,7 +200,7 @@ def page_html(version, history, source, *, demo=False, chat_link=None):
 <button type="button" onclick="window.print()">Печать</button>
 <a href="?version={number}&amp;format=pdf">Скачать PDF</a></header>
 <div class="layout"><main>
-<div class="meta">Версия {number} · {_local(version.created)}</div>
+<div class="meta">Версия {number} · {_local(version.created)}{_elapsed(version)}</div>
 {article}
 </main>{_versions(history, number, source)}</div><script>{CITATION_JS}</script></body></html>"""
 
