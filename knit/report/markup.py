@@ -38,6 +38,9 @@ def reader_text(text, source=None):
                 meta = getattr(exchange, "metadata", {})
                 name = meta.get("authors") or meta.get("title") or meta.get("name")
                 if name:
+                    if meta.get("authors") and "," in name:
+                        first = name.split(",",1)[0].strip()
+                        name = re.sub(r"\s+[A-Z]{1,5}\.?$", "", first) + " и др."
                     year = f" ({meta['year']})" if meta.get("year") else ""
                     return reader_text(name + year)
         return "материал" if ref.startswith("d") else "сообщение"
