@@ -14,12 +14,24 @@ class StopRun(RuntimeError):
     pass
 
 
+def unknown_reserve(db):
+    # A transport failure can hide the provider's final usage. Charge its full
+    # conservative reservation against the limit, separately from known costs.
+    total = Decimal(0)
+    for raw, limit, error in db.execute(
+            "SELECT request,max_tokens,error FROM model_calls WHERE cost_rub IS NULL"):
+        if not limit or not error:
+            raise StopRun("Нет цены завершённого вызова")
+        total += (len(raw.encode())+4096)*INPUT_RATE + limit*OUTPUT_RATE + Decimal("0.10")
+    return total
+
+
 def spent(db):
     amounts = db.execute("SELECT cost_rub FROM model_calls")
     total = Decimal(0)
     for value, in amounts:
         if value is None:
-            raise StopRun("Нет цены одного из вызовов. Проверьте списание перед продолжением.")
+            continue
         total += Decimal(str(value))
     return total
 
@@ -42,5 +54,5 @@ class Budget:
                   if self.tokenizer else len(raw.encode())) + 2048
         output = int(os.getenv("KNIT_MAX_TOKENS", OUTPUT))
         reserve = tokens * INPUT_RATE + output * OUTPUT_RATE + Decimal("0.10")
-        if spent(self.db) + reserve > self.maximum:
+        if spent(self.db) + unknown_reserve(self.db) + reserve > self.maximum:
             raise StopRun(f"Недостаточно бюджета для следующего вызова с резервом {reserve:.2f} ₽")

@@ -20,25 +20,27 @@ async def quiet(text):
     pass
 
 
+async def check(folder, i, question):
+    with closing(Store(folder / f"check-{i}.sqlite", "preflight")) as s:
+        if not s.history(1):
+            s.ask(s.new_session(), question)
+        if len(s.history(1)) < 2:
+            last = s.db.execute("SELECT trace_id FROM model_calls ORDER BY rowid DESC LIMIT 1").fetchone()
+            _, error = await answer(s, 1, "s1.1", model_client(), quiet, papers=EuropePMC(),
+                                    guard=Budget(s.db, 75), trace_id=last[0] if last else None)
+            if error:
+                raise RuntimeError(error)
+        counts = dict(s.db.execute("SELECT name,count(*) FROM tool_calls "
+                                   "WHERE error IS NULL GROUP BY name"))
+        print(i, counts, spent(s.db), flush=True)
+        return all(counts.get(name) for name in ("search_papers", "open_paper"))
+
+
 async def run(folder):
-    with closing(Store(folder / "check.sqlite", "preflight")) as s:
-        client = model_client()
-        for i, question in enumerate(QUESTIONS, 1):
-            ref = f"s{i}.1"
-            history = s.history(i)
-            if not history:
-                assert s.new_session() == i
-                s.ask(i, question)
-            if len(history) < 2:
-                _, error = await answer(s, i, ref, client, quiet, papers=EuropePMC(),
-                                        guard=Budget(s.db, 300))
-                if error:
-                    raise RuntimeError(error)
-            counts = dict(s.db.execute("SELECT name,count(*) FROM tool_calls "
-                                       "WHERE user_ref=? AND error IS NULL GROUP BY name", (ref,)))
-            print(i, counts, spent(s.db), flush=True)
-            if not all(counts.get(name) for name in ("search_papers", "open_paper")):
-                raise RuntimeError("Проверьте поиск и чтение статей до калибровки")
+    results = await asyncio.gather(*(check(folder, i, q) for i, q in enumerate(QUESTIONS, 1)),
+                                   return_exceptions=True)
+    if not all(r is True for r in results):
+        raise RuntimeError(f"Проверьте поиск и чтение статей до калибровки: {results}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Run or resume a single long research conversation with a fresh chat every ten turns."""
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import sqlite3
+import time
+from contextlib import closing
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from tokenizers import Tokenizer
+
+from knit.report import journal
+from knit.report.chat import PROMPT, answer, model_client
+from knit.report.papers import EuropePMC
+from knit.report.store import Store
+from .limits import Budget, StopRun, spent, unknown_reserve
+from .preflight import quiet
+from .export import export
+
+SIMULATOR = Path("knit/report/prompts/simulator.md").read_text(encoding="utf-8")
+TOKENIZER_SHA = "ff15eb925890d6b71b5160de4b846fbd13178438ab463b38ecc953e8cd1dcb3e"
+TOKENIZER_URL = "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL/resolve/main/tokenizer.json"
+
+
+def tokenizer(path=Path("runs/tokenizer.json")):
+    if not path.exists():
+        r = httpx.get(TOKENIZER_URL, follow_redirects=True, timeout=90)
+        r.raise_for_status()
+        path.write_bytes(r.content)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != TOKENIZER_SHA:
+        raise StopRun("Изменился словарь MiMo. Проверьте версию.")
+    return Tokenizer.from_file(str(path))
+
+
+def simulation(agenda, n, total, history):
+    prompt = SIMULATOR.format(persona=agenda["persona"], topic=agenda["topic"],
+                              agenda="\n".join(agenda["agenda"]), exchange=n, total=total,
+                              instruction="")
+    older = [text for _, role, text in history[:-6] if role == "user"]
+    recent = [f"{role}: {text}" for _, role, text in history[-6:]]
+    return [dict(role="system", content=prompt),
+            dict(role="user", content="\n\n".join(older + recent) or "Начни исследование.")]
+
+
+async def simulate(store, client, trace_id, session, ref, messages, budget):
+    meta = journal.metadata(trace_id, messages, temperature=client.temperature,
+                            max_tokens=client.extra_body["max_tokens"], started_ms=round(time.time()*1000))
+    started = time.monotonic()
+    text, usage, error, first, finish = "", {}, None, None, None
+    try:
+        budget(messages, {})
+        async for part in client.astream(messages):
+            usage.update(part.response_metadata.get("raw_usage") or {})
+            finish = part.response_metadata.get("finish_reason") or finish
+            if part.text and first is None:
+                first = round((time.monotonic() - started) * 1000)
+            text += part.text
+        if not text.strip() or finish != "stop":
+            error = finish or "empty"
+    except StopRun:
+        error, usage = "budget", {"cost": 0}
+        raise
+    except Exception as exc:
+        error = type(exc).__name__
+        raise StopRun(error) from None
+    finally:
+        elapsed = round((time.monotonic() - started)*1000)
+        store.finish(session, ref, client.model_name, messages, text, usage, elapsed, error,
+                     caller="simulator", meta=meta, finish_reason=finish, ttft_ms=first,
+                     state_read={"prior_questions": int((session-1)*10 + len(store.history(session))/2),
+                                 "recent_messages": min(6, (session-1)*20 + len(store.history(session)))})
+    if error:
+        raise StopRun(error)
+    return text
+
+
+def checks(folder):
+    total = Decimal("0.01")  # One short output-limit probe
+    for i in range(1, 4):
+        path = folder / f"check-{i}.sqlite"
+        if not path.exists():
+            raise StopRun("Запустите bench.preflight")
+        with closing(sqlite3.connect(path)) as db:
+            if db.execute("SELECT count(DISTINCT name) FROM tool_calls WHERE error IS NULL").fetchone()[0] < 2:
+                raise StopRun("Нет успешной проверки поиска и открытия статей")
+            if not db.execute("SELECT 1 FROM chat_messages WHERE role='assistant'").fetchone():
+                raise StopRun("Нет ответа в проверке поиска")
+    reserve = Decimal(0)
+    for path in folder.glob("check*.sqlite"):
+        with closing(sqlite3.connect(path)) as db:
+            total += spent(db)
+            if db.execute("SELECT count(*) FROM model_calls WHERE cost_rub IS NULL").fetchone()[0]:
+                reserve += unknown_reserve(db)
+    return total, reserve
+
+
+async def run(args):
+    agenda = json.loads(args.plan.read_text(encoding="utf-8"))
+    folder = Path("runs/calibration") / agenda["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    client = model_client()
+    preflight, reserve = checks(folder.parent)
+    tok = tokenizer()
+    with closing(Store(folder / "journal.sqlite", agenda["id"])) as store:
+        db = store.db
+        db.execute("""CREATE TABLE IF NOT EXISTS exchanges(
+            n INTEGER PRIMARY KEY, session INTEGER, ref TEXT, trace_id TEXT UNIQUE,
+            started_ms INTEGER, done_ms INTEGER)""")
+        budget = Budget(db, args.max_rub - preflight - reserve, tok)
+        meta = dict(agenda_sha=hashlib.sha256(args.plan.read_bytes()).hexdigest(),
+                    model=client.model_name, prompt_sha=hashlib.sha256(PROMPT.encode()).hexdigest(),
+                    simulator_sha=hashlib.sha256(SIMULATOR.encode()).hexdigest(),
+                    tokenizer_sha=TOKENIZER_SHA, preflight_rub=str(preflight), reserve_rub=str(reserve))
+        manifest = folder / "manifest.json"
+        if manifest.exists() and json.loads(manifest.read_text()) != meta:
+            raise StopRun("Параметры изменились, проверьте manifest.json")
+        manifest.write_text(json.dumps(meta, indent=2))
+        papers = EuropePMC()
+        for n in range(1, args.exchanges+1):
+            session = (n-1)//10 + 1
+            if session not in store.sessions():
+                store.new_session()
+            row = db.execute("SELECT trace_id,done_ms FROM exchanges WHERE n=?", (n,)).fetchone()
+            if row and row[1]:
+                continue
+            trace = row[0] if row else uuid4().hex
+            ref = f"s{session}.{2*((n-1)%10)+1}"
+            with db:
+                db.execute("INSERT OR IGNORE INTO exchanges VALUES (?,?,?,?,?,NULL)",
+                           (n, session, ref, trace, round(time.time()*1000)))
+            try:
+                recent = store.history(session)
+                if len(recent) == 2*((n-1)%10):
+                    history = [msg for i in range(1, session+1) for msg in store.history(i)]
+                    messages = simulation(agenda, n, args.exchanges, history)
+                    text = await simulate(store, client, trace, session, ref, messages, budget)
+                    store.ask(session, text)
+                    with db:
+                        db.execute("UPDATE model_calls SET state_written=? WHERE trace_id=? "
+                                   "AND caller='simulator' AND outcome='ok'",
+                                   (journal.pack({"message": ref}), trace))
+                if store.history(session)[-1][1] == "user":
+                    _, error = await answer(store, session, ref, client, quiet, papers=papers,
+                                            guard=budget, trace_id=trace)
+                    if error:
+                        raise StopRun(error)
+                with db:
+                    db.execute("UPDATE exchanges SET done_ms=? WHERE n=?", (round(time.time()*1000), n))
+                print(f"{n}/{args.exchanges}, {spent(db)} ₽ + {preflight} ₽ checks", flush=True)
+            finally:
+                export(store, folder, tok, preflight)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("plan", type=Path, nargs="?", default=Path("eval/dialogs/agendas/reward-long.json"))
+    parser.add_argument("--max-rub", type=Decimal, default=Decimal(300))
+    parser.add_argument("--exchanges", type=int, default=20)
+    args = parser.parse_args()
+    if not args.max_rub.is_finite() or not 0 < args.max_rub <= 300 or args.exchanges < 1:
+        parser.error("Проверьте бюджет и число обменов")
+    try:
+        asyncio.run(run(args))
+    except StopRun as exc:
+        raise SystemExit(str(exc)) from None
+
+
+if __name__ == "__main__":
+    main()
