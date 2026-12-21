@@ -18,7 +18,7 @@ from . import brand
 from .store import Store
 from .token_count import token_label
 
-WORK_LABEL = "Ход работы"
+WORK_LABEL = "Исследование"
 
 USER = "local"
 

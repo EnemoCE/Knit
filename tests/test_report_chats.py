@@ -171,7 +171,7 @@ class Sidebar(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await history.list_threads(paging, filters)).data[0]["id"], "second")
             steps = (await history.get_thread("first"))["steps"]
             self.assertEqual([x["type"] for x in steps], ["user_message", "tool", "tool", "assistant_message"])
-            self.assertEqual(steps[1]["name"], "Ход работы")
+            self.assertEqual(steps[1]["name"], "Исследование")
             self.assertFalse(steps[1]["defaultOpen"])
             self.assertEqual(steps[2]["parentId"], steps[1]["id"])
             self.assertFalse(steps[2]["defaultOpen"])
