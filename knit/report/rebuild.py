@@ -23,12 +23,13 @@ def _key(store):
     return report_queue.lock_key(store)
 
 
-def target(store):
+def target(store, *, with_recovery=False):
     editor.setup(store)
     v = Versions(store).get()
     latest = v.number if v else 0
     last = store.db.execute("""SELECT operation,triggers,outcome FROM editor_runs
         WHERE report_id=? ORDER BY rowid DESC LIMIT 1""",(store.report_id,)).fetchone()
+    resume_sources = last[0] if last and last[2] in ("error", "timeout") else None
     if last and last[2] != "ok":
         operation, refs = last[0], json.loads(last[1])
         base = latest
@@ -38,7 +39,9 @@ def target(store):
         return None
     if operation.startswith("repeat:"):
         base = int(operation.split(":")[1])
-    return (latest,base,refs) if refs else None
+    if not refs:
+        return None
+    return (latest,base,refs,resume_sources) if with_recovery else (latest,base,refs)
 
 
 def status(store):
@@ -54,7 +57,7 @@ def start(store):
     lock = report_queue._locks.setdefault(key, asyncio.Lock())
     if lock.locked() or (key in _jobs and _jobs[key].task):
         raise RuntimeError("Редактор уже работает")
-    update = target(store)
+    update = target(store,with_recovery=True)
     if not update:
         raise ValueError("Нет обновления для повтора")
     path, report_id = key
@@ -85,9 +88,9 @@ def stop(store):
 
 async def _run(store, lock, update):
     async with lock:
-        if target(store) != update:
+        if target(store,with_recovery=True) != update:
             raise RuntimeError("Обновление уже изменилось")
-        latest, base, refs = update
+        latest, base, refs, resume_sources = update
         client = model_client(model_options.choice(store).editor)
         await editor.edit(store, client, refs, f"repeat:{base}:{latest}:{uuid4().hex}",
-                          repeat_base=base, wishes=wishes.combined(store))
+                          repeat_base=base, wishes=wishes.combined(store), resume_sources=resume_sources)

@@ -305,9 +305,57 @@ def restore(store, draft, operation, base):
     return changed
 
 
+def _source_tail(store, draft, operation, triggers, base, repeat_base, messages, client, wishes):
+    """Reuse only a failed outgoing request whose complete tool history is still valid."""
+    last = store.db.execute("""
+        SELECT m.error,m.model,m.temperature,m.max_tokens,m.state_read,m.request,m.tools FROM model_calls m
+        JOIN editor_runs r ON r.operation=m.parent_id
+        WHERE m.book=? AND m.caller='editor' AND r.report_id=? AND r.operation=?
+          AND r.triggers=? AND r.outcome IN ('error','timeout')
+        ORDER BY m.rowid DESC LIMIT 1
+    """, (store.book,store.report_id,operation,journal.pack(triggers))).fetchone()
+    if not last or last[1:4] != (client.model_name,client.temperature,(client.extra_body or {}).get("max_tokens")):
+        return []
+    if last[0] not in {"OpenAIConnectionError","APIConnectionError","ReadError","ConnectError",
+                       "ReadTimeout","APITimeoutError","OpenAITimeoutError","StreamChunkTimeoutError"}:
+        return []
+    try:
+        state, request, tools = map(json.loads,last[4:])
+        if (state.get("report_id",store.book) != store.report_id or state["version"] != base
+                or state.get("repeat_of",base) != repeat_base or state.get("wishes","") != wishes
+                or tools != TOOLS or request[:len(messages)] != messages):
+            return []
+        # Never use the interrupted response. Only paired reads from the request
+        # can be carried over. Recheck each source locally, including replacements.
+        tail = request[len(messages):]
+        history = iter(tail)
+        seen = set()
+        for turn in history:
+            calls = turn["tool_calls"]
+            if (turn["role"] != "assistant" or not isinstance(turn["content"],str)
+                    or set(turn) != {"role","content","tool_calls"} or not calls):
+                return []
+            for call in calls:
+                token, fn = call["id"], call["function"]
+                if (not isinstance(token,str) or not token.strip() or token in seen
+                        or call["type"] != "function" or fn["name"] != "open_source"
+                        or set(call) != {"id","type","function"} or set(fn) != {"name","arguments"}):
+                    return []
+                seen.add(token)
+                args = json.loads(fn["arguments"])
+                if set(args) != {"ref"} or not isinstance(args["ref"],str):
+                    return []
+                result = draft.apply("open_source",args)
+                if next(history,None) != dict(role="tool", tool_call_id=token, content=journal.pack(result)):
+                    return []
+        return tail
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return []
+
+
 async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
                steps=12, seconds=600, threshold=6000, preview=2000, resume=None, repeat_base=None, wishes="",
-               before_request=None, network_retries=1):
+               before_request=None, network_retries=1, resume_sources=None):
     setup(store)
     versions = Versions(store)
     db, book = store.db, store.book
@@ -354,6 +402,13 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                 resumed_from = resume
                 snapshot = Report(draft.title,tuple(draft.sections))
                 messages.append(dict(role="user",content=prompt("resume")+"\n"+snapshot.render()))
+        restored = []
+        if resume_sources and repeat_base is not None and not resume:
+            restored = _source_tail(store, draft, resume_sources, triggers, base, repeat_base,
+                                    messages, client, wishes)
+            if restored:
+                messages.extend(restored)
+                network_retries = 0
         corrected = False
         retries = 0
         for count in range(1, steps+1):
@@ -367,6 +422,8 @@ async def edit(store, client, triggers, operation, *, title="Исследова�
                 state["wishes"] = wishes
             if repeat_base is not None:
                 state.update(operation="repeat", repeat_of=base, repeat_base=repeat_base)
+            if restored:
+                state["sources_from"] = resume_sources
             if resumed_from:
                 state["resumed_from"] = resumed_from
             if before_request is not None:
