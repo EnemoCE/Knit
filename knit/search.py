@@ -40,6 +40,16 @@ def answer(memory, question, mode="baseline", limit=3):
                 for line, quote in enumerate(body.splitlines(), 1)]
         for index in rank(question, [quote for _, _, _, quote in rows]):
             name, version, line, quote = rows[index]
+            words = terms(quote)
+            if not query & words:
+                continue
+            if "сколько" in _WORD.findall(question.casefold()):
+                numbers = NUMERIC_WORDS - {"сколько", "столько", "несколько"}
+                if not (words & numbers or re.search(r"(?<![\w-])\d+(?![\w-])", quote)):
+                    continue
+                roots = {w[:4] for w in words if len(w) >= 5}
+                if any(len(w) < 5 or w[:4] not in roots for w in query - words):
+                    continue
             hits.append(dict(source=name, version=version, line=line,
                              quote=quote, matches=len(query & terms(quote))))
     else:

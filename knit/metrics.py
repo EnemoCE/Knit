@@ -35,7 +35,17 @@ def _step_matches(row, ref):
     """True when the row satisfies the gold entry, citation fields included."""
     if not isinstance(row, dict) or not isinstance(ref, dict):
         return False
-    if row.get("status") != ref.get("status"):
+    status = ref.get("status")
+    if not isinstance(status, str) or not status.strip() or row.get("status") != status:
+        return False
+    if "added_version" in ref:
+        version = row.get("version")
+        if type(version) is not int or version != ref["added_version"]:
+            return False
+    for field in ("answer_status", "answer", "citations"):
+        if field in ref and row.get(field) != ref[field]:
+            return False
+    if ref.get("answer_status") == "insufficient_evidence" and row.get("citations") != []:
         return False
     fields = {key: ref[key] for key in CITATION_FIELDS if key in ref}
     if not fields:
@@ -43,5 +53,8 @@ def _step_matches(row, ref):
     citations = row.get("citations")
     if not isinstance(citations, list):
         return False
+    if ref.get("answer_status") == "found":
+        citations = [hit for hit in citations if isinstance(hit, dict)
+                     and hit.get("quote") == row.get("answer")]
     return any(all(hit.get(key) == value for key, value in fields.items())
                for hit in citations if isinstance(hit, dict))

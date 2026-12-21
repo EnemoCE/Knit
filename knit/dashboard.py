@@ -82,11 +82,18 @@ def usage_totals(records):
     totals = {}
     for record in records:
         usage = record.get("usage")
-        if not isinstance(usage, dict):
-            continue
-        for key, value in usage.items():
-            if _is_number(value):
-                totals[key] = totals.get(key, 0) + value
+        if isinstance(usage, dict) and usage:
+            samples = [usage]
+        else:
+            events = record.get("events")
+            if not isinstance(events, list):
+                continue
+            samples = [e.get("usage") for e in events if isinstance(e, dict)]
+        for sample in samples:
+            if isinstance(sample, dict):
+                for key, value in sample.items():
+                    if _is_number(value):
+                        totals[key] = totals.get(key, 0) + value
     return totals
 
 

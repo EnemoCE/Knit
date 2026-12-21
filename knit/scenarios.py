@@ -35,6 +35,7 @@ def play(steps, mode="baseline"):
             elif op == "ask":
                 result = answer(memory, step["question"], mode=mode)
                 results.append(dict(step=index, op=op, status="answer",
+                                    answer_status=result["status"],
                                     answer=result["answer"],
                                     citations=result["citations"]))
             elif op == "fail":

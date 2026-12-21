@@ -3,12 +3,13 @@
 import argparse
 from contextlib import closing
 from pathlib import Path
-from sqlite3 import Error
+from sqlite3 import Error, connect
 
 from mcp.server.fastmcp import FastMCP
 
 from .memory import Memory
 from .search import answer
+from .notebook import inspect_fact as inspect_saved
 
 
 def make_server(db, book):
@@ -36,6 +37,21 @@ def make_server(db, book):
             raise ValueError("storage_error") from None
         return {"source": source, "versions": [
             {"version": v, "characters": len(body)} for v, body in versions[-10:]]}
+
+    @server.tool()
+    def inspect_fact(subject: str, key: str) -> dict[str, object]:
+        """Return active facts including unresolved conflicts and raw evidence."""
+        if not subject.strip() or not key.strip():
+            raise ValueError("invalid_subject_or_key")
+        try:
+            # Run any legacy schema initialization only on the private snapshot.
+            uri = Path(db).resolve().as_uri() + "?mode=ro"
+            with closing(Memory(":memory:", book)) as memory:
+                with closing(connect(uri, uri=True)) as src:
+                    src.backup(memory.db)
+                return inspect_saved(memory, subject, key)
+        except Error:
+            raise ValueError("storage_error") from None
 
     return server
 
