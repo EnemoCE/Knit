@@ -78,8 +78,12 @@
     button.setAttribute("aria-expanded",String(open));
     if(open && state.version && !frame.src) frame.src = "/report/"+state.book+"?panel=1";
   }
+  const updateFindings = window.knitFindings(panel, data => {
+    if (!inFlight) return sync("findings", data);
+  });
   function apply(next) {
     state = next;
+    updateFindings(state);
     button.textContent = state.enabled ? "Отчёт" : "Вести отчёт";
     offer.hidden = state.enabled || (!manual && !state.suggest) || muted;
     if (!state.enabled) return;
@@ -98,7 +102,7 @@
     frame.hidden = !state.version;
     if (!panel.hidden) toggle(true);
   }
-  async function sync(action="status") {
+  async function sync(action="status", data) {
     const post = action!=="status";
     if (!post && (inFlight || document.hidden)) return;
     if (post) inFlight = true;
@@ -111,7 +115,7 @@
       if(action==="repeat") await flush();
       const r = await fetch("/knit/"+action+"?thread="+encodeURIComponent(thread), {
         method: post?"POST":"GET",cache:"no-store",headers:{"X-Knit":"1"},
-        body:action==="repeat" ? wishes.value : undefined});
+        body:action==="repeat" ? wishes.value : JSON.stringify(data)});
       if(r.status===409) { window.alert((await r.json()).detail); return; }
       if(!r.ok) throw Error();
       const next = await r.json();

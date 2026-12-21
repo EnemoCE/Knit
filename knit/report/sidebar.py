@@ -32,7 +32,7 @@ def setup_sidebar():
     config.ui.custom_meta_url = "https://github.com/EnemoCE/Knit"
     script = "\n".join(
         Path(__file__).with_name(filename).read_text(encoding="utf-8")
-        for filename in ("collapse.js","header.js"))
+        for filename in ("collapse.js","findings.js","header.js"))
     (public / "knit-header.js").write_text(script, encoding="utf-8")
     config.ui.default_sidebar_state = "open"
     config.ui.custom_js = "/public/knit-header.js?v=" + hashlib.sha256(script.encode()).hexdigest()[:12]

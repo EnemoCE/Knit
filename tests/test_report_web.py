@@ -38,6 +38,21 @@ class ReportPage(unittest.TestCase):
         with closing(Store()) as store:
             self.assertEqual(web.rebuild.target(store), (2, 2, ["s1.1", "s1.2"]))
 
+    def test_findings_require_current_version_and_same_origin(self):
+        headers = {"origin":"http://localhost", "x-knit":"1"}
+        with closing(Store()) as store:
+            section = Section("Наблюдения и выводы", '- <src ref="s1.2">Проверить.</src>')
+            Versions(store).save(Report("Доклад", (section,)), "three", "Выводы", ["s1.2"])
+        state = self.client.get("/knit/status").json()
+        row, = state["findings"]
+        self.assertEqual(row["text"], "Проверить.")
+        ids = [row["id"]]
+        body = dict(version=state["version"], shown=ids, selected=ids)
+        self.assertEqual(self.client.post("/knit/findings",json=body).status_code,403)
+        result = self.client.post("/knit/findings",headers=headers,json=body)
+        self.assertEqual(result.json()["findings"], [])
+        self.assertEqual(self.client.post("/knit/findings",headers=headers,json=body).status_code,409)
+
     def test_manual_report_controls(self):
         headers = {"origin":"http://localhost", "x-knit":"1"}
         state = self.client.get("/knit/status").json()["rebuild"]

@@ -71,6 +71,7 @@ class Version:
 
 class Versions:
     def __init__(self, store):
+        self.store = store
         self.db, self.book, self.source = store.db, store.book, store.source
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS report_versions(
@@ -187,4 +188,7 @@ class Versions:
                 VALUES(?,?,?,?,?,?,?,?)
             """, ((self.book, number, i, f.ref, f.offset, f.length, f.text, f.checksum)
                   for i, f in enumerate(fragments)))
-            return self.get(number)
+            from .findings import publish
+            version = self.get(number)
+            publish(self.store, version)
+            return version
