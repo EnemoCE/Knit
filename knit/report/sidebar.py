@@ -23,6 +23,7 @@ def setup_sidebar():
     public = Path(public_dir)
     public.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).with_name("header.js"), public / "knit-header.js")
+    config.ui.default_sidebar_state = "open"
     config.ui.custom_js = "/public/knit-header.js"
     # Chainlit 2.12 ships no Russian translation. Its default confirmation
     # incorrectly says that creating a new chat will erase the existing one.
@@ -32,7 +33,7 @@ def setup_sidebar():
         tooltip="Новый чат"))
     lang["common"]["actions"].update(cancel="Отмена", confirm="Подтвердить")
     history = lang["threadHistory"]
-    history["sidebar"].update(title="Чаты", empty="Здесь появятся ваши чаты",
+    history["sidebar"].update(title="Чаты", empty="Чаты не найдены",
                               filters=dict(search="Поиск", placeholder="Поиск по чатам…"),
                               timeframes=dict(today="Сегодня", yesterday="Вчера",
                                               previous7days="За неделю", previous30days="За месяц"))

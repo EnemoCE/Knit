@@ -11,7 +11,11 @@ function renderHeader() {
   toolbar.prepend(report);
 }
 const style = document.createElement("style");
-style.textContent = "#delete-thread { display:none }";
+// Hide only the empty list banner. Keep load errors and empty search results.
+style.textContent = `
+  #delete-thread,
+  #thread-history > .alert[role="status"].bg-blue-50 { display: none }
+`;
 document.head.append(style);
 new MutationObserver(renderHeader).observe(document.body, { childList: true, subtree: true });
 renderHeader();
