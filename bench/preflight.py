@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Three independent research questions before the long calibration."""
 import asyncio
+import os
 from contextlib import closing
 from pathlib import Path
 
@@ -37,6 +38,7 @@ async def check(folder, i, question):
 
 
 async def run(folder):
+    os.environ["KNIT_STAGE"] = "t9-calibration"
     results = await asyncio.gather(*(check(folder, i, q) for i, q in enumerate(QUESTIONS, 1)),
                                    return_exceptions=True)
     if not all(r is True for r in results):

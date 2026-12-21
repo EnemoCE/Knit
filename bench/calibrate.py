@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 from tokenizers import Tokenizer
 
-from knit.report import journal
+from knit.report import journal, spend
 from knit.report.chat import PROMPT, answer, model_client
 from knit.report.papers import EuropePMC
 from knit.report.store import Store
@@ -54,6 +54,7 @@ async def simulate(store, client, trace_id, session, ref, messages, budget):
     started = time.monotonic()
     text, usage, error, first, finish = "", {}, None, None, None
     try:
+        spend.check()
         budget(messages, {})
         async for part in client.astream(messages):
             usage.update(part.response_metadata.get("raw_usage") or {})
@@ -104,7 +105,10 @@ async def run(args):
     agenda = json.loads(args.plan.read_text(encoding="utf-8"))
     folder = Path("runs/calibration") / agenda["id"]
     folder.mkdir(parents=True, exist_ok=True)
+    os.environ["KNIT_STAGE"] = "t9-calibration"
     client = model_client()
+    # Restrict routing to providers within the price ceiling used by Budget.
+    client.extra_body["provider"] = {"order": ["xiaomi", "deepinfra"], "allow_fallbacks": False}
     preflight, reserve = checks(folder.parent)
     tok = tokenizer()
     with closing(Store(folder / "journal.sqlite", agenda["id"])) as store:
@@ -114,7 +118,8 @@ async def run(args):
             started_ms INTEGER, done_ms INTEGER)""")
         budget = Budget(db, args.max_rub - preflight - reserve, tok)
         meta = dict(agenda_sha=hashlib.sha256(args.plan.read_bytes()).hexdigest(),
-                    model=client.model_name, prompt_sha=hashlib.sha256(PROMPT.encode()).hexdigest(),
+                    model=client.model_name, route=client.extra_body["provider"],
+                    prompt_sha=hashlib.sha256(PROMPT.encode()).hexdigest(),
                     simulator_sha=hashlib.sha256(SIMULATOR.encode()).hexdigest(),
                     tokenizer_sha=TOKENIZER_SHA, preflight_rub=str(preflight), reserve_rub=str(reserve))
         manifest = folder / "manifest.json"
