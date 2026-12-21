@@ -1,0 +1,122 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "open_source",
+      "description": "Открыть источник с соседними репликами.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "write_section",
+      "description": "Создать новый раздел (id=new) или заменить существующий. after задаёт существующий раздел. Без after добавь за предыдущим новым разделом этого ответа, иначе в конец. Передай все правки сразу и заверши вызовом finish.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "Полный Markdown. Ссылка охватывает сам факт, например <src ref=\"d1\" q=\"effect was 6%\">Результат 6 %.</src> Для каждой ссылки на материал обязательна цитата q. Обязательно закрой КАЖДУЮ ссылку тегом </src> сразу после утверждения, до следующей ссылки. Таблица целиком внутри одной пары тегов. После последней строки таблицы поставь </src>. В ячейках ссылки запрещены."
+          },
+          "after": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "delete_section",
+      "description": "Удалить раздел.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "read_section",
+      "description": "Прочитать раздел по ID.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "set_title",
+      "description": "Задать название отчёта.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "finish",
+      "description": "Последний вызов в том же ответе, что и все правки. Итог одной строкой. Если правок нет, укажи «Без изменений» и причину.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ]
+      }
+    }
+  }
+]

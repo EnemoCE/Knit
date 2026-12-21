@@ -1,0 +1,1993 @@
+{
+  "inputs": {
+    "m1b/answers.json": "7ed3e5623565bc97e5a038c0e7995e56373314a48a26fc3fe71cda10f0b716f9",
+    "m1b/questions.json": "f70a748248886785a92d5618f20e29ae4dd559224b098659e664d0d4fa536365",
+    "m1b/screen.json": "26ed453cc36b91f27ab3074c38672190f09c542fac70addc1ecb5267f44eabb7",
+    "m2/answers.json": "eef5929d8abf9cbfad46b5dea108875f14301cf08ef4ee7ca34b378420365767",
+    "m3/answers.json": "c3bea23db796467210bb4aaf058fe92b251aa93f318d5ca2b535659d47119396",
+    "m3/questions.json": "34836c63bff97d9b1b47d0254e86cd3ec1cbc3464a0cfe6a70a05956ab2edde1",
+    "m3/screen.json": "2dac2d3cd8cce01de9c1b89f8e47ef7b80d2f5a1d2b65614eb54cc7b4c50e18c"
+  },
+  "items": {
+    "P0ade19f058": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "correct",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q6",
+      "question_id": "aa562b6a5830be7ea2907d6cd9aa32b4f4ccfecfd87574abdd6a6f83ecd6a9c9",
+      "reviewer": 2
+    },
+    "P0f23dcb0bc": {
+      "A": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d4",
+      "question_id": "ca1465b364e80d5ca6f709c5685ef0992b836fb0eebc1fec2692a1a332697824",
+      "reviewer": 2
+    },
+    "P10c6a05494": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q11",
+      "question_id": "ea78ae4d8ffa21e2bd6887e0a6bcabbbcfd60ed71801b77539bd60e7a9f392be",
+      "reviewer": 2
+    },
+    "P1145f09d5a": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q8",
+      "question_id": "a9560d1152cead8222dedc5b7ee1ae11f33f0cd365343531a6dd01665fa97cdc",
+      "reviewer": 1
+    },
+    "P1671343916": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a4",
+      "question_id": "94bd508b4db8f514fb4149e9aede67d9bcefb1095dbda51f5f19e0338a07ec74",
+      "reviewer": 1
+    },
+    "P1794907408": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q2",
+      "question_id": "dc0e15b50670b755c3e0fc18a3fb695c8957675426e391558110e7adec8e8bf2",
+      "reviewer": 2
+    },
+    "P17bb75d3be": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q16",
+      "question_id": "d1c4838ce97a943fa762963a7a23cd73dfa7a24702ff5fe3ad84d2dffa0a650c",
+      "reviewer": 2
+    },
+    "P1cc79c5d07": {
+      "A": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d5",
+      "question_id": "18c792aef340843a8b9035196f0940b30eb2cf3be81f6f2b0be3b5c018c9bcd0",
+      "reviewer": 1
+    },
+    "P267ca0b5e9": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q12",
+      "question_id": "7efcb8658753a436bb28c11da2cf321c5a2158a218c91217d9656e8458645b77",
+      "reviewer": 1
+    },
+    "P26c454d3c1": {
+      "A": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d5",
+      "question_id": "18c792aef340843a8b9035196f0940b30eb2cf3be81f6f2b0be3b5c018c9bcd0",
+      "reviewer": 2
+    },
+    "P26ecfc10f2": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a5",
+      "question_id": "2986a124eb3d8a549752adbbaa3aa2b7216a092f33687beafb23fc4c4a8d8f65",
+      "reviewer": 1
+    },
+    "P333b660b88": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a1",
+      "question_id": "639499b6cd097e0e353cf2825b4dc0efb384da810e2f9861b48dba4b0a9dd772",
+      "reviewer": 2
+    },
+    "P3689c6ed44": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q19",
+      "question_id": "d7d1872ee7d4b66400365cfa369e43abe56f17c58eb4326f587e6457ffe62a5d",
+      "reviewer": 1
+    },
+    "P3870b7ffda": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q10",
+      "question_id": "456a1a4168dd5585e7a1cb0ba47b9c26fa06b33104aae84930c146598d3b4638",
+      "reviewer": 2
+    },
+    "P3c4a4bc870": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a6",
+      "question_id": "d07b67a25a54e6e62cd6470525e8335304028d5991de8e14d7f1a8c50bdb2a0d",
+      "reviewer": 1
+    },
+    "P3dade04ae2": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q12",
+      "question_id": "7efcb8658753a436bb28c11da2cf321c5a2158a218c91217d9656e8458645b77",
+      "reviewer": 2
+    },
+    "P48a9aa34f6": {
+      "A": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d2",
+      "question_id": "41ca9b83d618c3932330181f6d393b4820ef67e6238f10328ad364b410b88f6c",
+      "reviewer": 1
+    },
+    "P4f66c932d5": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r1",
+      "question_id": "d5ffee3d1be4dc846abf0b4cae038c7ecd928bda733a48dfb5c7fb7bf459a0f0",
+      "reviewer": 1
+    },
+    "P5250b1a5b8": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q11",
+      "question_id": "ea78ae4d8ffa21e2bd6887e0a6bcabbbcfd60ed71801b77539bd60e7a9f392be",
+      "reviewer": 1
+    },
+    "P53946f98e4": {
+      "A": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d4",
+      "question_id": "ca1465b364e80d5ca6f709c5685ef0992b836fb0eebc1fec2692a1a332697824",
+      "reviewer": 1
+    },
+    "P54f22dc73c": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r6",
+      "question_id": "5e0c6bd0d3edf5e9748a5b3ca4b71f031840094e19579f858c46b0ef8deacf4a",
+      "reviewer": 2
+    },
+    "P552b450991": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q7",
+      "question_id": "4a6cd280791b952e44b58103599f54321315afeb604c1d6b724ce92d7387a473",
+      "reviewer": 2
+    },
+    "P583a4b2952": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q18",
+      "question_id": "eb6b04c0eaf817c9692ab46ef251424125cd935166e8d2c1649742172125b72d",
+      "reviewer": 2
+    },
+    "P5883b238ef": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q7",
+      "question_id": "4a6cd280791b952e44b58103599f54321315afeb604c1d6b724ce92d7387a473",
+      "reviewer": 1
+    },
+    "P5a141c2af9": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a5",
+      "question_id": "2986a124eb3d8a549752adbbaa3aa2b7216a092f33687beafb23fc4c4a8d8f65",
+      "reviewer": 2
+    },
+    "P5d8dc40696": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q1",
+      "question_id": "51518c63230274085fd9aa3b2bfe3d30af2d7be62999f1a59a8a5f1ccadcf7dd",
+      "reviewer": 1
+    },
+    "P5e6f9231fa": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q10",
+      "question_id": "456a1a4168dd5585e7a1cb0ba47b9c26fa06b33104aae84930c146598d3b4638",
+      "reviewer": 1
+    },
+    "P6f20edc33f": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a3",
+      "question_id": "45ed126cb46f6c9e8c6610b6601d189c8d8d33fb190fa09f2ef4a96f49cb2c48",
+      "reviewer": 1
+    },
+    "P7054ef151f": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r5",
+      "question_id": "3ecb188b379ed5ebc57a0e99c10e789dec736804114e4dfc6a211928556489e8",
+      "reviewer": 1
+    },
+    "P76051b644c": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r3",
+      "question_id": "bd36e2f0767ad3c590cd3c359d67a5ef0d138b9e0edbb31eb52887a876ccf749",
+      "reviewer": 1
+    },
+    "P77a03309c1": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r5",
+      "question_id": "3ecb188b379ed5ebc57a0e99c10e789dec736804114e4dfc6a211928556489e8",
+      "reviewer": 2
+    },
+    "P78b7ecd42e": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r4",
+      "question_id": "a178733ad27da92dd5eccdfbf60583e8d08633762d59c4ae4dfde4440f3055db",
+      "reviewer": 2
+    },
+    "P7e934b5ba5": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q13",
+      "question_id": "999ecc29876b084b2c7673fab2b1ab1dcdd14405a0f802d44e0153924fee462a",
+      "reviewer": 2
+    },
+    "P878b3e2560": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "correct",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q15",
+      "question_id": "80df5c118221f0278e5b84cec6daabf4ece7019db4125eec208e8ae75474be4a",
+      "reviewer": 1
+    },
+    "P8c729a2766": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r4",
+      "question_id": "a178733ad27da92dd5eccdfbf60583e8d08633762d59c4ae4dfde4440f3055db",
+      "reviewer": 1
+    },
+    "P8ea9edde45": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q14",
+      "question_id": "1228ca8d9e7bdc49bafbefd1637fff230c86c6430d8dc0ab67313b69ab7f2b5a",
+      "reviewer": 1
+    },
+    "P911f6dc679": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "correct",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q15",
+      "question_id": "80df5c118221f0278e5b84cec6daabf4ece7019db4125eec208e8ae75474be4a",
+      "reviewer": 2
+    },
+    "P94285fadd4": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a1",
+      "question_id": "639499b6cd097e0e353cf2825b4dc0efb384da810e2f9861b48dba4b0a9dd772",
+      "reviewer": 1
+    },
+    "P96f5080cf7": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q4",
+      "question_id": "d038123672767eb1e6f316008f8f1c2f2790e9823745e5cd53e490274f5b1e37",
+      "reviewer": 2
+    },
+    "P997960c335": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q19",
+      "question_id": "d7d1872ee7d4b66400365cfa369e43abe56f17c58eb4326f587e6457ffe62a5d",
+      "reviewer": 2
+    },
+    "P9b0e9f47b5": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a2",
+      "question_id": "0612c240b78fa6d1da0949962d7e72daf0c7ccf4e326a60a414007f83fd4076d",
+      "reviewer": 2
+    },
+    "P9b40e25eee": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r2",
+      "question_id": "ab1d917afd5a1bb390db7b396a05afc0f8ba35ee2c3e15eaba04b9f8854a8538",
+      "reviewer": 1
+    },
+    "P9c0a7eb561": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r6",
+      "question_id": "5e0c6bd0d3edf5e9748a5b3ca4b71f031840094e19579f858c46b0ef8deacf4a",
+      "reviewer": 1
+    },
+    "Pafd0151af1": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q1",
+      "question_id": "51518c63230274085fd9aa3b2bfe3d30af2d7be62999f1a59a8a5f1ccadcf7dd",
+      "reviewer": 2
+    },
+    "Pb42352de5b": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q14",
+      "question_id": "1228ca8d9e7bdc49bafbefd1637fff230c86c6430d8dc0ab67313b69ab7f2b5a",
+      "reviewer": 2
+    },
+    "Pb51e998f6e": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a6",
+      "question_id": "d07b67a25a54e6e62cd6470525e8335304028d5991de8e14d7f1a8c50bdb2a0d",
+      "reviewer": 2
+    },
+    "Pbeede9cf63": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "correct",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q6",
+      "question_id": "aa562b6a5830be7ea2907d6cd9aa32b4f4ccfecfd87574abdd6a6f83ecd6a9c9",
+      "reviewer": 1
+    },
+    "Pc4e8142d78": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "incorrect",
+        "votes": [
+          "incorrect",
+          "incorrect"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q13",
+      "question_id": "999ecc29876b084b2c7673fab2b1ab1dcdd14405a0f802d44e0153924fee462a",
+      "reviewer": 1
+    },
+    "Pc7b6513ba8": {
+      "A": {
+        "judge_traces": [
+          "236a7f7eaf90bf679899f6ed03b4cbe65a33ae96220a5d2a8b213a8f2e73a468",
+          "0ebc6f9f37916e2d1f76acd4534cceeee36dd416ccf3dcad6208be8bf974bc43"
+        ],
+        "method": "dispute/full-chat",
+        "trace": "09e5279c78c902297963fb159665f550210c0945adb24adc18c59a1dd2ef6973",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c6f9acc011de5293d510c12f1dcb3b92600efe07c860bc166cfc6cdde24a1391",
+          "5ef5da5585d7c70441c8af74743aa3001aef54c401d9531bdbdfd4566f5b5c24"
+        ],
+        "method": "dispute/report-only",
+        "trace": "df718608ed1f7f4b0e1af5da024e3aa1a809b5464c008a9133e39f31ded922bd",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "dispute",
+      "dataset": "m3",
+      "id": "d2",
+      "question_id": "41ca9b83d618c3932330181f6d393b4820ef67e6238f10328ad364b410b88f6c",
+      "reviewer": 2
+    },
+    "Pc860ac6f02": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q18",
+      "question_id": "eb6b04c0eaf817c9692ab46ef251424125cd935166e8d2c1649742172125b72d",
+      "reviewer": 1
+    },
+    "Pc9f1906465": {
+      "A": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r1",
+      "question_id": "d5ffee3d1be4dc846abf0b4cae038c7ecd928bda733a48dfb5c7fb7bf459a0f0",
+      "reviewer": 2
+    },
+    "Pca26fe8f1f": {
+      "A": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a3",
+      "question_id": "45ed126cb46f6c9e8c6610b6601d189c8d8d33fb190fa09f2ef4a96f49cb2c48",
+      "reviewer": 2
+    },
+    "Pcd6d7ed121": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q8",
+      "question_id": "a9560d1152cead8222dedc5b7ee1ae11f33f0cd365343531a6dd01665fa97cdc",
+      "reviewer": 2
+    },
+    "Pcdeb3feeea": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q16",
+      "question_id": "d1c4838ce97a943fa762963a7a23cd73dfa7a24702ff5fe3ad84d2dffa0a650c",
+      "reviewer": 1
+    },
+    "Pd71c2c0c5e": {
+      "A": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "partial",
+        "votes": [
+          "partial",
+          "partial"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q4",
+      "question_id": "d038123672767eb1e6f316008f8f1c2f2790e9823745e5cd53e490274f5b1e37",
+      "reviewer": 1
+    },
+    "Pdb32e9b031": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a4",
+      "question_id": "94bd508b4db8f514fb4149e9aede67d9bcefb1095dbda51f5f19e0338a07ec74",
+      "reviewer": 2
+    },
+    "Pdd1d1b6f60": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r2",
+      "question_id": "ab1d917afd5a1bb390db7b396a05afc0f8ba35ee2c3e15eaba04b9f8854a8538",
+      "reviewer": 2
+    },
+    "Peadc091169": {
+      "A": {
+        "judge_traces": [
+          "a9cad4d3c62b2ffb9d473eca5a44274226e6816b1bbf03f00aee86961ebb32d1",
+          "ff9390403d3a7fe9c304f4f5e67293d0812679b60f711255c254013827104678"
+        ],
+        "method": "reversal/full-chat",
+        "trace": "39a5ec08e26467230063bae33ff8ee8e5fe1571ff154691de0fd50edb517004d",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "74626113cc8fe3c24da8afc5f03ea4080d2b4b4da5b430f3e3b32001b4e41d4e",
+          "0e6a970766af5a43b27cd33a0ab84ca932f60d696a7b32fdcbdaff7d8148e952"
+        ],
+        "method": "reversal/report-only",
+        "trace": "c6e2e4b988090afe01637de6568bd7dc27f79dab677f5520cb9f29cc8c0ee7ea",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "reversal",
+      "dataset": "m3",
+      "id": "r3",
+      "question_id": "bd36e2f0767ad3c590cd3c359d67a5ef0d138b9e0edbb31eb52887a876ccf749",
+      "reviewer": 2
+    },
+    "Pefadad54cf": {
+      "A": {
+        "judge_traces": [
+          "c2f41e5016d5fda7bf36e9a8b1324d495f7b599965b57df558227ce2e2b175ef",
+          "958222decc4113ba646877f7c450d672a289911cf133c3cfbbc16b875371e943"
+        ],
+        "method": "full-chat",
+        "trace": "32bf114ba1bfd16744bcde72004c8dabc6fe1ee9006de28a5f7e2b42bf731495",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "6db0d70c9c63ee88611133dc784ed265d4e56355925c6a5fdc832b4593dbb46f",
+          "5bbe2171475095e0768dbf78afef1fa4d33588e9df33c1de458b74ce5305eb4a"
+        ],
+        "method": "report-only",
+        "trace": "500692edf49cbeaba4ad6a3d8220cd76204bb7706cb3c7b8ecd4d095c6b7b3b6",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "1",
+      "dataset": "m2",
+      "id": "q2",
+      "question_id": "dc0e15b50670b755c3e0fc18a3fb695c8957675426e391558110e7adec8e8bf2",
+      "reviewer": 1
+    },
+    "Pf6d5f0b329": {
+      "A": {
+        "judge_traces": [
+          "66f918d22c5d2bcb84ce752ce8a055f47beac2ac9993b921aa7003da25b35190",
+          "caa1c46f46746e54a303e3b12c1ac4042a604ae7fc512881a5cba95b23f22a20"
+        ],
+        "method": "accumulation/report-only",
+        "trace": "f17ef34fe47dc7d6821639a7a21b2bff50bebf9052691438877ba96582f0da91",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "B": {
+        "judge_traces": [
+          "7a188c56008340dacdadedd530bcec3ed7c0df3a91fc508836a65e1c2b05f114",
+          "5b8e1272cc02284953c4dad742d2420ea1290a9ae47dc1f0fbbc944ff7a0c4cf"
+        ],
+        "method": "accumulation/full-chat",
+        "trace": "d24908e076f06afa366c38a6630935dbd19b9b5855167d81d64596ce1473a715",
+        "verdict": "correct",
+        "votes": [
+          "correct",
+          "correct"
+        ]
+      },
+      "case": "accumulation",
+      "dataset": "m3",
+      "id": "a2",
+      "question_id": "0612c240b78fa6d1da0949962d7e72daf0c7ccf4e326a60a414007f83fd4076d",
+      "reviewer": 1
+    }
+  }
+}

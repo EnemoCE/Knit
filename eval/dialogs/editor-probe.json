@@ -1,0 +1,27 @@
+{
+ "about": "One exchange for a live smoke test of the report editor: a refuted result, a new topic with a table, an unresolved disagreement.",
+ "report": "# Сон и консолидация памяти\n\n## [sec-1] Что уже известно\n<src ref=\"s1.2\">Медленноволновой сон связан с переносом воспоминаний из гиппокампа в кору.</src> <src ref=\"s1.4\" q=\"на 20–30 %\">По данным Хартманн (2021), ночь сна после заучивания улучшает воспроизведение списка слов на 20–30 %.</src>\n",
+ "exchange": "[s1.5 пользователь]\nЯ нашёл более свежую работу: Оливейра и Танака, 2024. Они повторили эксперимент Хартманн на 412 участниках и эффекта не нашли: разница 2 %, статистически незначима. Пишут, что в исходной работе была маленькая выборка, 24 человека. Ещё вопрос: а дневной сон вообще что-то даёт?\n\n[s1.6 ассистент]\nЭто существенно. Если репликация на 412 участниках даёт 2 % против 20–30 % на 24, то исходный эффект, скорее всего, завышен из-за малой выборки. Утверждение про «20–30 %» стоит считать опровергнутым или как минимум неподтверждённым.\n\nПро дневной сон данные такие:\n\n| Длительность | Что показано | Источник |\n|---|---|---|\n| 10–20 минут | бодрость, внимание | Брукс, 2019 |\n| 60–90 минут | процедурная память, есть медленноволновая фаза | Медник, 2020 |\n\nПри этом Брукс и Медник расходятся в одном: Брукс считает, что сон дольше 30 минут вреден из-за инерции сна, Медник — что польза перевешивает.",
+ "fixture_note": "The s1.1–s1.2 exchange was added as a synthetic fixture for citation validation after the original live probe.",
+ "sources": {
+  "s1.2": "[s1.1 пользователь]\nЧто известно о медленноволновом сне и консолидации памяти?\n\n[s1.2 ассистент]\nВо время медленноволнового сна воспоминания переносятся из гиппокампа в кору.",
+  "s1.4": "[s1.3 пользователь]\nА есть цифры?\n\n[s1.4 ассистент]\nДа. Хартманн (2021): после ночи сна воспроизведение списка слов лучше на 20–30 %, выборка 24 человека."
+ },
+ "expect": [
+  "open_source is called for s1.4 before sec-1 is rewritten",
+  "sec-1 names 2 % / 412 participants as current and says the 20-30 % result is not confirmed",
+  "a new section about daytime naps exists and its table is inside a <src> tag",
+  "the Brooks vs Mednick disagreement keeps both sides and is called a disagreement",
+  "every <src> tag passes validation; no empty or punctuation-only tags"
+ ],
+ "observed_2026_12_21": {
+  "model": "mimo-v2.6-pro",
+  "steps": 3,
+  "cost_rub": 0.86,
+  "reasoning_tokens_first_step": 3077,
+  "misses": [
+   "table left without <src>",
+   "one tag wrapped a single full stop"
+  ]
+ }
+}

@@ -1,6 +1,8 @@
 __pycache__/
 *.sqlite*
 .venv/
+.venv312/
 .env
 runs/
-.venv312/
+.knit/
+.knit-install*.log
