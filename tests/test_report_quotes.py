@@ -70,7 +70,7 @@ class BrowserQuotes(unittest.TestCase):
 
     def test_user_assistant_markdown_and_live_ids(self):
         directory = Path(render.__file__).parent
-        scripts = "".join((directory / f).read_text(encoding="utf-8") for f in ("collapse.js","header.js"))
+        scripts = "".join((directory / f).read_text(encoding="utf-8") for f in ("collapse.js","findings.js","header.js"))
         html = """<!doctype html><html><head><meta charset="utf-8"><title>test</title></head>
         <body><div style="overflow:auto;height:160px" id="chat">
         <div data-step-type="user_message"><div id="step-current">
