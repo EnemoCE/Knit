@@ -51,8 +51,30 @@ class ThreadBrowser(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         url = f"http://127.0.0.1:{port}"
+        # Only the model is synthetic. Keep the actual app, data layer, gate,
+        # socket and JS client. A second tab joins after streaming has started.
+        app = root/"test_app.py"
+        app.write_text("""
+import asyncio
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0,str(Path.cwd()))
+from knit.report import app
+class Client:
+    model_name = "test"
+    async def astream(self, messages, **kwargs):
+        for part in ["Начало ответа", " и конец ответа"]:
+            yield SimpleNamespace(text=part,tool_call_chunks=[],response_metadata={"finish_reason":"stop"})
+            await asyncio.sleep(4)
+async def offline(*args):
+    return False
+app.model_client = lambda model: Client()
+app.generate_title = offline
+app.model_options.refresh_catalog = offline
+""", encoding="utf-8")
         server = subprocess.Popen([str(Path(sys.executable).with_name("chainlit")), "run",
-            "knit/report/app.py", "--host", "127.0.0.1", "--port", str(port), "--headless"],
+            str(app), "--host", "127.0.0.1", "--port", str(port), "--headless"],
             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         self.addCleanup(server.wait, timeout=15)
         self.addCleanup(server.terminate)
@@ -68,7 +90,7 @@ class ThreadBrowser(unittest.TestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.environ["KNIT_BROWSER"],
                                          chromium_sandbox=True, args=["--disable-background-networking"])
-            page = browser.new_page()
+            page = browser.new_context().new_page()
             page.set_default_timeout(20000)
             errors = []
             page.on("pageerror", lambda e: errors.append(e.name))
@@ -96,6 +118,19 @@ class ThreadBrowser(unittest.TestCase):
                 page.get_by_text("Ответ 20.", exact=False).first.wait_for(state="attached")
                 self.assertLess(time.monotonic()-start,20)
                 self.assertEqual(page.locator('[data-step-type="assistant_message"]').count(),20)
+            page.locator("#chat-input").fill("Долгий запрос")
+            page.locator("#chat-input").press("Enter")
+            page.get_by_text("Начало ответа", exact=False).first.wait_for()
+            tab = page.context.new_page()
+            tab.goto(url+"/thread/"+thread,wait_until="domcontentloaded")
+            tab.get_by_text("Готовлю ответ", exact=False).first.wait_for(state="attached")
+            tab.locator("#chat-input").fill("Долгий запрос")
+            tab.locator("#chat-input").press("Enter")
+            page.get_by_text("и конец ответа", exact=False).first.wait_for(state="attached")
+            tab.get_by_text("и конец ответа", exact=False).first.wait_for(state="attached")
+            with closing(Store(index.path(row), row["book"])) as store:
+                self.assertEqual(len(store.history(1)), 42)
+                self.assertEqual(store.history(1)[-1][2], "Начало ответа и конец ответа")
             page.goto(url+"/knit/saved/"+thread)
             self.assertIn("Ответ 20.",page.locator("body").inner_text())
             self.assertFalse(errors, errors)

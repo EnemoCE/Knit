@@ -199,12 +199,11 @@ async def refresh_pending(thread):
     number, thread_id = thread["metadata"]["number"], thread["id"]
     session = context.session
     socket_id = session.socket_id
-    task = session.current_task
+    # Duplicate submits replace current_task even when ignored. Track the saved question instead.
     status = thread["steps"][-1]
     # Chainlit emits the initial resume_thread *after* on_chat_resume returns.
     await asyncio.sleep(0.5)
-    while (session.thread_id == thread_id and session.socket_id == socket_id
-           and session.current_task is task):
+    while session.thread_id == thread_id and session.socket_id == socket_id:
         try:
             if identifier_for_request() != thread["userIdentifier"]:
                 return
@@ -225,7 +224,7 @@ async def refresh_pending(thread):
             if not active:
                 updated = await History().get_thread(thread_id)
                 if (session.thread_id != thread_id or session.socket_id != socket_id
-                        or session.current_task is not task or not updated
+                        or not updated
                         or updated["userIdentifier"] != thread["userIdentifier"]):
                     return
                 last_user = next((step["id"] for step in reversed(updated["steps"])
