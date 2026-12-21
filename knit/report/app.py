@@ -22,7 +22,8 @@ from knit.report.llm import RemoteDisabled, load_env
 from knit.report.cite import chat_text
 from knit.report.store import Store
 from knit.report.sources import Sources
-from knit.report.sidebar import History, USER, WORK_LABEL, label, session_for, setup_sidebar, tool_content
+from knit.report.sidebar import (History, USER, WORK_LABEL, failed_thread,
+                                 label, opening_error, session_for, setup_sidebar, tool_content)
 from knit.report.titles import generate_title
 
 if config.run.host not in ("127.0.0.1", "localhost", "::1"):
@@ -112,9 +113,12 @@ async def resumed_actions(thread):
     with closing(Store()) as store:
         last = store.history(thread["metadata"]["number"])[-2:]
         steps = thread["steps"]
-        if (len(last) == 2 and last[-1][1] == "assistant" and local_question(last[0][2]) is None
+        if (len(last) == 2 and last[0][1] == "user" and last[-1][1] == "assistant"
+                and local_question(last[0][2]) is None
                 and steps and steps[-1]["type"] == "assistant_message"):
-            i = max(i for i, step in enumerate(steps) if step["type"] == "user_message")
+            i = max((i for i, step in enumerate(steps) if step["type"] == "user_message"), default=None)
+            if i is None:
+                return
             await offer_regeneration(last[-1][0], steps[-1]["id"],
                                      [step["id"] for step in steps[i+1:] if step["type"] == "tool"])
 
@@ -124,20 +128,32 @@ async def resume_after_load(thread):
     await asyncio.sleep(0)
     if cl.context.session.thread_id != thread["id"]:
         return
-    actions = asyncio.create_task(resumed_actions(thread))
     try:
-        await model_options.refresh_catalog()
+        refresh_citations()
+        await asyncio.gather(resumed_actions(thread), resume_settings(thread))
+    except Exception as exc:
+        opening_error("resume extras", exc)
         if cl.context.session.thread_id == thread["id"]:
-            with closing(Store()) as store:
-                store.report_id = reports.for_session(store,thread["metadata"]["number"]) or store.book
-                await model_options.show_settings(store)
-    finally:
-        await actions
+            await cl.Message(content="Не удалось загрузить все функции чата. Обновите страницу.").send()
+
+
+async def resume_settings(thread):
+    await model_options.refresh_catalog()
+    if cl.context.session.thread_id == thread["id"]:
+        with closing(Store()) as store:
+            store.report_id = reports.for_session(store, thread["metadata"]["number"]) or store.book
+            await model_options.show_settings(store)
 
 
 @cl.on_chat_resume
 async def resume(thread):
-    refresh_citations()
+    metadata = thread.get("metadata") or {}
+    if isinstance(metadata, dict) and metadata.get("open_error"):
+        return
+    if not isinstance(metadata, dict) or not metadata.get("number"):
+        reason = opening_error("resume", ValueError("Missing chat number"))
+        thread.update(failed_thread(thread["id"], thread["userIdentifier"], reason))
+        return
     task = asyncio.create_task(resume_after_load(thread))
     title_tasks.add(task)
     task.add_done_callback(title_tasks.discard)

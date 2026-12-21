@@ -3,11 +3,17 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
+import time
+import traceback
 import uuid
 from contextlib import closing
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 
+from chainlit.context import context_var
 from chainlit.config import config, public_dir, config_translation_dir
 
 from chainlit.data.base import BaseDataLayer
@@ -21,8 +27,34 @@ from .store import Store
 from .token_count import token_label
 
 WORK_LABEL = "Исследование"
-
 USER = "local"
+OPEN_TIMEOUT = 20
+# Socket.IO checks the owner before establishing the Chainlit session and
+# immediately requests the same history on connection_successful. Hand the
+# result to that callback once, scoped to this connection, never across users.
+_handoff = ContextVar("knit_history_handoff", default=None)
+log = logging.getLogger(__name__)
+
+
+def opening_error(operation, exc):
+    """Report the failure site without logging user text or provider payloads."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = " > ".join(f"{Path(f.filename).name}:{f.lineno}" for f in frames[-5:])
+    log.error("Knit chat %s failed (%s) %s", operation, type(exc).__name__, where)
+    reason = ("время ожидания истекло" if isinstance(exc, asyncio.TimeoutError)
+              else "ошибка загрузки истории")
+    return f"Не удалось открыть чат: {reason}. Обновите страницу."
+
+
+def failed_thread(thread_id, author, text):
+    # Socket.IO's connection_successful does not render exceptions from get_thread.
+    # Return only a synthetic error step. Never write it into the notebook.
+    now = datetime.now(timezone.utc).isoformat()
+    result = thread((thread_id, None, "Ошибка загрузки", now.split("+")[0]), author)
+    result["metadata"] = {"open_error": True}
+    result["steps"].append(dict(id=str(uuid.uuid4()), threadId=thread_id, type="assistant_message",
+                                name="Knit", output=text, createdAt=now, isError=True, metadata={}))
+    return result
 
 
 def identifier_for_request():
@@ -192,7 +224,15 @@ async def refresh_pending(thread):
                     return
             if not active:
                 updated = await History().get_thread(thread_id)
-                if updated and updated["steps"] != thread["steps"]:
+                if (session.thread_id != thread_id or session.socket_id != socket_id
+                        or session.current_task is not task or not updated
+                        or updated["userIdentifier"] != thread["userIdentifier"]):
+                    return
+                last_user = next((step["id"] for step in reversed(updated["steps"])
+                                  if step["type"] == "user_message"), None)
+                if last_user != str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{pending}")):
+                    return
+                if updated["steps"] != thread["steps"]:
                     await context.emitter.resume_thread(updated)
                     if not updated["metadata"].get("pending_ref"):
                         return updated
@@ -214,6 +254,14 @@ class History(BaseDataLayer):
         return await self.get_user(user.identifier)
 
     async def get_thread_author(self, thread_id):
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._author, thread_id), OPEN_TIMEOUT)
+        except Exception as exc:
+            opening_error("author", exc)
+            return None
+
+    @staticmethod
+    def _author(thread_id):
         with closing(Store()) as store:
             return identifier_for_request() if session_for(store, thread_id) else None
 
@@ -232,6 +280,37 @@ class History(BaseDataLayer):
                                  [thread(row, author) for row in page])
 
     async def get_thread(self, thread_id):
+        started = time.monotonic()
+        context = context_var.get(None)
+        handoff = _handoff.get()
+        try:
+            if (context and handoff and context.session.thread_id == thread_id
+                    and not context.session.has_first_interaction):
+                cached = handoff.pop(thread_id, None)
+                if cached and started - cached[0] < 5 and cached[1]["userIdentifier"] == identifier_for_request():
+                    return cached[1]
+            # to_thread propagates Gate's account context. Open and close all
+            # SQLite handles in that worker, including on client timeout.
+            result = await asyncio.wait_for(asyncio.to_thread(self._read_thread, thread_id), OPEN_TIMEOUT)
+            if result and result["userIdentifier"] != identifier_for_request():
+                return None
+            log.info("Knit chat history %s in %.2fs", "loaded" if result else "unavailable",
+                     time.monotonic() - started)
+        except PermissionError as exc:
+            opening_error("authentication", exc)
+            return None
+        except Exception as exc:
+            text = opening_error("history", exc)
+            try:
+                result = failed_thread(thread_id, identifier_for_request(), text)
+            except PermissionError:
+                return None
+        if not context and result:
+            _handoff.set({thread_id: (time.monotonic(), result)})
+        return result
+
+    @staticmethod
+    def _read_thread(thread_id):
         with closing(Store()) as store:
             row = next((r for r in store.threads() if r[0] == thread_id), None)
             if not row:
@@ -239,6 +318,15 @@ class History(BaseDataLayer):
             result = thread(row)
             dates = dict(store.db.execute(
                 "SELECT ref,created FROM chat_messages WHERE book=? AND session=?", (store.book, row[1])))
+            # A label needs only attachment names, not the contents of every file.
+            names = {}
+            for ref, name in store.db.execute("""
+                SELECT d.message, d.name FROM chat_documents d
+                JOIN chat_messages m ON m.book=d.book AND m.ref=d.message
+                LEFT JOIN chat_papers p ON p.book=d.book AND p.num=d.num
+                WHERE d.book=? AND m.session=? AND p.num IS NULL ORDER BY d.num""",
+                (store.book, row[1])):
+                names.setdefault(ref, []).append(name)
             messages = store.history(row[1])
             for ref, role, text in messages:
                 if role == "assistant":
@@ -248,7 +336,7 @@ class History(BaseDataLayer):
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{thread_id}/{ref}")),
                     threadId=thread_id, type=f"{role}_message",
                     name="Вы" if role == "user" else "Knit", createdAt=dates[ref].replace(" ", "T")+"Z",
-                    output=text + label(ref, store.materials(ref)), metadata={}))
+                    output=text + ("\n\n" + " · ".join(names[ref]) if ref in names else ""), metadata={}))
             if messages and messages[-1][1] == "user":
                 ref = messages[-1][0]
                 result["metadata"]["pending_ref"] = ref
