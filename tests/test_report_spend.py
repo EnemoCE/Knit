@@ -45,6 +45,7 @@ class Spending(unittest.TestCase):
         self.assertEqual((data["total_rub"], data["unpriced"], data["balance_rub"]), (6.5, 1, 54))
         self.assertEqual(data["stages"]["readers"]["calls"], 2)
         self.assertEqual(data["stages"]["dev"]["input_tokens"], 20)
+        self.assertEqual(data["stages"]["dev"]["cache_fraction"], .2)
         path.write_text("{}")
         self.assertIn("54.00 ₽", spend.report(spend.refresh()))
         self.assertEqual(json.loads(path.read_text())["total_rub"], 6.5)
