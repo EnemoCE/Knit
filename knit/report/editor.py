@@ -1,0 +1,278 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""One bounded editor transaction. Only the final message can publish a draft."""
+import asyncio
+import json
+import re
+import time
+from dataclasses import replace
+from functools import lru_cache
+from pathlib import Path
+from uuid import uuid4
+
+from . import journal, spend
+from .markup import escape_source, parse
+from .versions import Report, Section, Versions
+
+PROMPTS = Path(__file__).with_name("prompts")
+PROMPT = (PROMPTS / "editor.md").read_text(encoding="utf-8")
+TOOLS = json.loads((PROMPTS / "editor-tools.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def tokenizer():
+    path = Path("runs/tokenizer.json")
+    if path.exists():
+        from tokenizers import Tokenizer
+        return Tokenizer.from_file(str(path))
+
+
+def size(text):
+    tok = tokenizer()
+    return len(tok.encode(text).ids) if tok else (len(text.encode()) + 2) // 3
+
+
+def inputs(store, report, triggers, threshold):
+    blocks, refs, works = [], set(triggers), []
+    for ref in triggers:
+        text, exchange = store.source(ref)
+        role = next(role for address, role, _ in exchange if address == ref)
+        if role == "assistant" and exchange.replaces:
+            refs.add(exchange.replaces)
+            blocks.append(f"[ответ {exchange.replaces} заменён на {ref}]")
+        blocks.append(f"[{ref} {'пользователь' if role == 'user' else 'ассистент'}]\n{escape_source(text)}")
+        for num, name in store.db.execute("""
+            SELECT num,coalesce(title,name) FROM chat_documents LEFT JOIN chat_papers USING(book,num)
+            WHERE book=? AND message=? ORDER BY num""", (store.book, ref)):
+            refs.add(f"d{num}")
+            works.append(name.casefold())
+            blocks.append(f"[d{num}] {escape_source(name)}\n{escape_source(store.source(f'd{num}')[0])}")
+    rendered = report.render()
+    visible = {s.id for s in report.sections}
+    if size(rendered) > threshold:
+        new = "\n".join(blocks).casefold()
+        for num, title in store.db.execute("SELECT num,title FROM chat_papers WHERE book=?", (store.book,)):
+            if title and title.casefold() in new:
+                refs.add(f"d{num}")
+                works.append(title.casefold())
+        visible.clear()
+        parts = ["# " + report.title]
+        for s in report.sections:
+            linked = {f.ref for f in parse(s.body, store.source)[1]}
+            names = re.findall(r'\b[A-ZА-ЯЁ][\w-]+(?: et al\.?)?[, (]+\d{4}', s.body)
+            if refs & linked or any(w in s.body.casefold() for w in works) or any(
+                    name.casefold() in new for name in names):
+                visible.add(s.id)
+                body = s.body
+            else:
+                body = f"[{size(s.body)} токенов, начало] " + re.sub(r"<[^>]+>", "", s.body)[:160]
+            parts.append(f"## [{s.id}] {s.title}\n{body}")
+        rendered = "\n\n".join(parts)
+    messages = [dict(role="system", content=PROMPT),
+                dict(role="user", content=rendered + "\n\n# Новый обмен\n" + "\n\n".join(blocks))]
+    return messages, visible, sorted(refs)
+
+
+class Draft:
+    def __init__(self, versions, report, visible):
+        self.versions, self.title = versions, report.title
+        self.sections, self.visible = list(report.sections), visible
+        self.pending = set()
+        self.serial = 0
+
+    def snapshot(self):
+        return Report(self.title, tuple(replace(s, id="new") if s.id.startswith("draft-") else s
+                                        for s in self.sections))
+
+    def apply(self, name, args):
+        if name == "open_source":
+            text, exchange = self.versions.open_source(args["ref"])
+            return dict(text=escape_source(text), exchange=[(a, r, escape_source(t)) for a, r, t in exchange],
+                        status=exchange.status, replaced_by=exchange.replaced_by, replaces=exchange.replaces)
+        key = args["id"]
+        ids = [s.id for s in self.sections]
+        if key != "new" or name != "write_section":
+            if key not in ids:
+                raise ValueError(f"Нет раздела {key}")
+            pos = ids.index(key)
+            if name == "read_section":
+                self.visible.add(key)
+                section = self.sections[pos]
+                return dict(title=section.title, body=section.body)
+            if key not in self.visible:
+                raise ValueError(f"Сначала read_section({key})")
+        if name == "delete_section":
+            self.sections.pop(pos)
+            return dict(deleted=key)
+        if name != "write_section":
+            raise ValueError("Нет такого инструмента")
+        section = Section(args["title"].strip(), args["body"].strip(), key)
+        if not section.body:
+            raise ValueError("Пустой раздел")
+        Report(self.title, (section,))
+        parse(section.body, self.versions.source)
+        if key == "new":
+            after = args.get("after")
+            if after and after not in ids:
+                raise ValueError(f"Нет раздела {after}. Доступны {ids}")
+            self.serial += 1
+            key = f"draft-{self.serial}"
+            self.sections.insert(ids.index(after)+1 if after else len(ids), replace(section, id=key))
+            self.visible.add(key)
+        else:
+            self.sections[pos] = section
+        return dict(written=key)
+
+    def call(self, store, ref, call, parent, model):
+        name, args = call["name"], call["args"]
+        started = time.time_ns() // 1_000_000
+        target = (name, args.get("id"))
+        error = None
+        try:
+            result = self.apply(name, args)
+            self.pending.discard(target)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            error = str(exc)
+            result = dict(error=error)
+            if name in ("write_section", "delete_section"):
+                self.pending.add(target)
+        meta = {k: parent[k] for k in ("trace_id", "temperature", "max_tokens", "prompt_sha")}
+        with store.db:
+            journal.insert(store.db, "tool_calls", book=store.book, user_ref=ref, name=name,
+                           input=journal.pack(args), output=journal.pack(result), model=model,
+                           span_id=uuid4().hex, parent_id=parent["span_id"], kind="tool",
+                           tool_call_id=call["id"], started_ms=started, error=error,
+                           elapsed_ms=time.time_ns()//1_000_000-started, cost_rub=0,
+                           outcome=("rejected" if target in self.pending else "error") if error else "ok",
+                           state_read=journal.pack({"source": args.get("ref"), "section": args.get("id")}),
+                           state_written=journal.pack({k:v for k,v in result.items() if k in ("written","deleted")}),
+                           **meta)
+        return dict(role="tool", tool_call_id=call["id"], content=journal.pack(result))
+
+
+async def step(store, client, messages, info, state, ref):
+    start = time.monotonic()
+    elapsed = lambda: round((time.monotonic()-start)*1000)
+    usage, calls, text = {}, [], ""
+    model = client.model_name
+    first = finish = combined = error = None
+    try:
+        if store.track_spend:
+            spend.check()
+        async for part in client.astream(messages, tools=TOOLS):
+            meta = part.response_metadata
+            usage.update(meta.get("raw_usage") or {})
+            finish = meta.get("finish_reason") or finish
+            model = meta.get("model_name") or model
+            if first is None and (part.text or part.tool_call_chunks):
+                first = elapsed()
+            text += part.text
+            if part.tool_call_chunks:
+                combined = part if combined is None else combined + part
+        if combined is not None:
+            calls = combined.tool_calls
+        if finish in ("length", "content_filter"):
+            error = finish
+        elif (combined and combined.invalid_tool_calls) or (not calls and (
+                finish == "tool_calls" or not text.strip() or "<tool_call>" in text)):
+            error = "invalid_response"
+    except asyncio.CancelledError:
+        error = "cancelled"
+        raise
+    except Exception as exc:
+        error = type(exc).__name__
+    finally:
+        output = journal.pack(dict(content=text, tool_calls=calls)) if calls else text
+        store.finish(int(ref[1:].split(".")[0]), ref, model, messages, output, usage, elapsed(),
+                     error, caller="editor", ttft_ms=first, finish_reason=finish, meta=info,
+                     state_read=state, tools=TOOLS)
+    if error:
+        raise RuntimeError(error)
+    return text.strip(), calls, model
+
+
+def setup(store):
+    store.db.execute("""CREATE TABLE IF NOT EXISTS editor_runs(
+        book TEXT, operation TEXT, triggers TEXT, outcome TEXT, summary TEXT, trace_id TEXT,
+        steps INTEGER DEFAULT 0, cost_rub REAL DEFAULT 0, elapsed_ms INTEGER DEFAULT 0,
+        version INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(book, operation))""")
+
+
+async def edit(store, client, triggers, operation, *, title="Исследовательский отчёт",
+               steps=12, seconds=600, threshold=6000):
+    setup(store)
+    versions = Versions(store)
+    db, book = store.db, store.book
+    key = book, operation
+    old = db.execute("SELECT triggers,version,outcome FROM editor_runs WHERE book=? AND operation=?", key).fetchone()
+    if old:
+        if old[0] != journal.pack(triggers):
+            raise ValueError("Другие реплики для той же операции")
+        if old[2] not in ("ok", "unchanged"):
+            raise RuntimeError(old[2])
+        return versions.get(old[1]) if old[1] else None
+    parent = db.execute("""SELECT trace_id,span_id FROM model_calls
+        WHERE book=? AND reply_ref=? AND caller='chat' ORDER BY rowid DESC LIMIT 1""",
+                        (book, triggers[-1])).fetchone()
+    trace, origin = parent or (uuid4().hex, None)
+    with db:
+        db.execute("""INSERT INTO editor_runs(book,operation,triggers,outcome,trace_id)
+                      VALUES(?,?,?,'running',?)""", (*key, journal.pack(triggers), trace))
+    start = time.monotonic()
+    elapsed = lambda: round((time.monotonic()-start)*1000)
+    outcome, summary, version, count = "error", "", None, 0
+    def cost():
+        return db.execute("""SELECT coalesce(sum(cost_rub),0) FROM model_calls
+                             WHERE book=? AND caller='editor' AND parent_id=?""", key).fetchone()[0]
+    try:
+        previous = versions.get()
+        base = previous.number if previous else 0
+        report = previous.report if previous else Report(title, ())
+        messages, visible, sources = inputs(store, report, triggers, threshold)
+        draft = Draft(versions, report, visible)
+        async with asyncio.timeout(seconds):
+            for count in range(1, steps+1):
+                info = journal.metadata(trace, messages, temperature=client.temperature,
+                                        max_tokens=(client.extra_body or {}).get("max_tokens"),
+                                        started_ms=round(time.time()*1000), parent_id=operation)
+                state = dict(version=base, sections=sorted(visible), sources=sources,
+                             history_messages=len(triggers), chat_span=origin)
+                text, calls, model = await step(store, client, messages, info, state, triggers[0])
+                if time.monotonic()-start >= seconds:
+                    raise TimeoutError
+                if not calls:
+                    snapshot = draft.snapshot()
+                    summary = " ".join(text.split())
+                    unchanged = summary.casefold().startswith("без изменений")
+                    if draft.pending or unchanged != (snapshot == report):
+                        outcome = "rejected"
+                        raise ValueError("Остались отклонённые правки или итог не совпадает с изменениями")
+                    if unchanged:
+                        outcome = "unchanged"
+                        return None
+                    version = versions.save(snapshot, operation, summary, triggers, cost(), elapsed(), base=base)
+                    outcome = "ok"
+                    changed = sorted(versions.diff(base, version.number)) if base else [
+                        s.id for s in version.report.sections]
+                    with db:
+                        db.execute("UPDATE model_calls SET state_written=? WHERE book=? AND span_id=?",
+                                   (journal.pack(dict(version=version.number, sections=changed)), book, info["span_id"]))
+                    return version
+                messages.append(dict(role="assistant", content=text, tool_calls=[
+                    dict(type="function", id=c["id"], function=dict(name=c["name"], arguments=journal.pack(c["args"])))
+                    for c in calls]))
+                for call in calls:
+                    messages.append(draft.call(store, triggers[0], call, info, model))
+            outcome = "budget"
+            raise RuntimeError("budget")
+    except TimeoutError:
+        outcome = "timeout"
+        raise
+    except RuntimeError as exc:
+        outcome = journal.outcome(str(exc))
+        summary = str(exc)
+        raise
+    finally:
+        with db:
+            db.execute("""UPDATE editor_runs SET outcome=?,summary=?,steps=?,cost_rub=?,elapsed_ms=?,version=?
+                          WHERE book=? AND operation=?""",
+                       (outcome, summary, count, cost(), elapsed(), version.number if version else None, *key))

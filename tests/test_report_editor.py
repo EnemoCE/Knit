@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from langchain_core.messages import AIMessageChunk
+
+from knit.report.editor import edit, inputs
+from knit.report.store import Store
+from knit.report.versions import Versions
+
+
+def write(body, key="new"):
+    return {"id":"tool", "name":"write_section", "args":{"title":"Итоги", "body":body, "id":key}}
+
+
+class Model:
+    model_name, temperature, extra_body = "test", 1, {"max_tokens": 131072}
+
+    def __init__(self, *answers):
+        self.answers = iter(answers)
+        self.requests = []
+
+    async def astream(self, messages, tools):
+        self.requests.append(messages.copy())
+        value = next(self.answers)
+        if value is None:
+            await asyncio.sleep(2)
+        call = isinstance(value, dict)
+        yield AIMessageChunk(content="" if call else value, tool_calls=[value] if call else [],
+                             response_metadata=dict(raw_usage=dict(cost=.25),
+                                                    finish_reason="tool_calls" if call else "stop"))
+
+
+class EditorTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.addCleanup(self.store.close)
+        self.session = self.store.new_session()
+        self.refs = [self.store.ask(1, 'Текст <src ref="s9.9">', [('notes', 'новые данные')]),
+                     self.store.local_reply(1, "Начало и конец")]
+        self.versions = Versions(self.store)
+
+    async def run_model(self, model, key="first", **kwargs):
+        return await edit(self.store, model, self.refs, key, **kwargs)
+
+    async def test_validation_retry_journal_and_duplicate(self):
+        model = Model(write('<src ref="s1.2" q="нет">текст</src>'),
+                      write('<src ref="s1.2 d1">Данные</src>'), "Добавлены итоги")
+        with patch.dict("os.environ", {"KNIT_API_KEY":"fake-never-log-this"}):
+            v = await self.run_model(model)
+        self.assertIn("не найдена", model.requests[1][-1]["content"])
+        self.assertIn("&lt;src", model.requests[0][-1]["content"])
+        self.assertIn("[d1]", model.requests[0][-1]["content"])
+        self.assertEqual((v.number, v.cost_rub, v.triggers), (1, .75, tuple(self.refs)))
+        self.assertEqual(v, await self.run_model(model))
+        self.assertEqual(len(self.versions.history()), 1)
+        self.assertEqual(self.store.db.execute("SELECT outcome FROM tool_calls").fetchall(),
+                         [("rejected",), ("ok",)])
+        self.assertNotIn("fake-never-log-this", "\n".join(self.store.db.iterdump()))
+        self.assertIn('"version": 1', self.store.db.execute(
+            "SELECT state_written FROM model_calls ORDER BY rowid DESC").fetchone()[0])
+
+    async def test_skip(self):
+        self.assertIsNone(await self.run_model(Model("Без изменений: спасибо")))
+        self.assertIsNone(await self.run_model(Model()))
+        self.assertFalse(self.versions.history())
+
+    async def test_rollback_on_limit_timeout_or_invalid_end(self):
+        v = await self.run_model(Model(write("А"), "Добавлена А"))
+        with self.assertRaises(RuntimeError):
+            await self.run_model(Model(write("Б")), "second", steps=1)
+        with self.assertRaises(TimeoutError):
+            await self.run_model(Model(None), "timeout", seconds=.01)
+        with self.assertRaises(ValueError):
+            await self.run_model(Model(write('<src ref="s3.2">Б</src>'), "Добавлена Б"), "bad")
+        self.assertEqual(self.versions.get(), v)
+
+    async def test_outline(self):
+        v = await self.run_model(Model(write("Длинный текст " * 100),
+                                       write('<src ref="s1.2">Есть связь</src>'), "Два раздела"))
+        messages, ids, _ = inputs(self.store, v.report, self.refs, 1)
+        self.assertEqual(ids, {"sec-2"})
+        self.assertLess(messages[-1]["content"].count("Длинный"), 20)
+        read = dict(id="r", name="read_section", args={"id":"sec-1"})
+        v2 = await self.run_model(Model(read, write("Иное", "sec-1"), "Правка"), "short", threshold=1)
+        self.assertEqual(v2.report.sections[0].body,"Иное")
