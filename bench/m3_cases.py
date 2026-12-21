@@ -25,10 +25,10 @@ NAMES = ("accumulation", "reversal", "dispute")
 NOTES = (ROOT / "knit/report/prompts/notes.md").read_text(encoding="utf-8")
 
 
-def cases(folder=OUT):
+def cases(folder=OUT, *, data=DATA):
     result, ids = [], set()
     for name in NAMES:
-        case = json.loads((DATA / (name + ".json")).read_text(encoding="utf-8"))
+        case = json.loads((data / (name + ".json")).read_text(encoding="utf-8"))
         if case["id"] != name or case["synthetic"] is not True:
             raise ValueError(name)
         messages = [(role, pair[role]) for pair in case["exchanges"] for role in ("user", "assistant")]
@@ -50,14 +50,14 @@ def cases(folder=OUT):
 
 class Guarded:
     """One budget for all three notebooks, including simultaneous calls and resumes."""
-    def __init__(self, client, db, maximum):
+    def __init__(self, client, db, maximum, *, ceiling=100):
         self.client, self.db = client, db
         self.model_name, self.temperature, self.extra_body = client.model_name, client.temperature, client.extra_body
         self.maximum = Decimal(str(maximum))
         self.held = Decimal(0)
         self.available = asyncio.Event()
-        if not self.maximum.is_finite() or not 0 < self.maximum <= 100:
-            raise ValueError("Лимит подготовки М3 не более 100 ₽")
+        if not self.maximum.is_finite() or not 0 < self.maximum <= ceiling:
+            raise ValueError(f"Лимит подготовки М3 не более {ceiling} ₽")
         if self.model_name != "mimo-v2.6-pro":
             raise ValueError("Тариф проверен только для mimo-v2.6-pro")
 
@@ -122,7 +122,7 @@ def report_text(version):
     return "\n\n".join(parts)+"\n"
 
 
-async def replay(case, client, folder):
+async def replay(case, client, folder, *, reused_notes=()):
     name = case["id"]
     out = folder / name
     out.mkdir(parents=True, exist_ok=True)
@@ -143,14 +143,19 @@ async def replay(case, client, folder):
                 s.local_reply(1, pair["assistant"])
             old = s.db.execute("""SELECT operation,outcome,version FROM editor_runs WHERE book=? AND triggers=?
                                ORDER BY rowid DESC LIMIT 1""", (name, journal.pack(refs))).fetchone()
-            if not old or old[1] not in ("ok", "unchanged"):
+            if n <= len(reused_notes):
+                version = versions.get(n)
+            elif not old or old[1] not in ("ok", "unchanged"):
                 if len(previous) > 2*n:
                     raise StopRun("Редактор не должен видеть будущие обмены")
                 await editor.edit(s, client, refs, uuid4().hex, seconds=1800, resume=old[0] if old else None)
-            version = versions.get(old[2]) if old and old[1]=="ok" else versions.get()
+                version = versions.get()
+            else:
+                version = versions.get(old[2]) if old[1] == "ok" else versions.get()
             if version:
                 (out/f"report-{n}.md").write_text(report_text(version), encoding="utf-8")
-            notes.append(await append_notes(s, client, notes, pair, refs))
+            notes.append(reused_notes[n-1] if n <= len(reused_notes)
+                         else await append_notes(s, client, notes, pair, refs))
             (out/f"notes-{n}.md").write_text("\n\n".join(notes)+"\n", encoding="utf-8")
             print(f"{name} · {n} · общий расход {spent(s.db):.3f} ₽", flush=True)
         if not version:
